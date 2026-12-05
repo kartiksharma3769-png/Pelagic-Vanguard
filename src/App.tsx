@@ -37,6 +37,18 @@ if (typeof window !== 'undefined' && detectDefaultTouchControls()) {
   initialSave.settings.touchControlsEnabled = true;
 }
 
+const LOBBY_MODES = new Set<GameStateMode>([
+  'title',
+  'campaign_map',
+  'briefing',
+  'hangar',
+  'upgrades',
+  'market',
+  'rewards',
+  'profile',
+  'settings',
+]);
+
 const INITIAL_HUD: HudSnapshot = {
   mode: 'title',
   stageId: 1,
@@ -167,8 +179,19 @@ export default function App() {
     return () => window.removeEventListener('resize', checkViewportTouch);
   }, []);
 
+  useEffect(() => {
+    soundEngine.setLobbyMusicActive(LOBBY_MODES.has(hud.mode));
+  }, [hud.mode]);
+
+  useEffect(() => {
+    return () => {
+      soundEngine.setLobbyMusicActive(false);
+    };
+  }, []);
+
   const handleHudUpdate = useCallback((snapshot: HudSnapshot) => {
     setHud(snapshot);
+    setIsMuted(snapshot.saveData.settings.muted);
   }, []);
 
   const handleLockTargetsUpdate = useCallback(
@@ -185,7 +208,7 @@ export default function App() {
       (m) => m.stageId === stageId && m.category === 'campaign',
     );
     if (defaultMission) setSelectedMissionId(defaultMission.id);
-    soundEngine.playSonarPing(640 + stageId * 80);
+    soundEngine.playTabSwitch(stageId - 1);
   }, []);
 
   const handleStartGame = useCallback(
@@ -209,17 +232,16 @@ export default function App() {
     setSelectedMissionId(missionId);
     const m = MISSION_CATALOG.find((item) => item.id === missionId);
     if (m) setSelectedStage(m.stageId);
-    soundEngine.playSonarPing(760);
+    soundEngine.playMenuSwitch('missions');
     simControllerRef.current?.setMode('briefing');
   }, []);
 
   const handleSetMode = useCallback((nextMode: GameStateMode) => {
-    soundEngine.playSonarPing(720);
     simControllerRef.current?.setMode(nextMode);
   }, []);
 
   const handleOpenMarket = useCallback(() => {
-    soundEngine.playSonarPing(780);
+    soundEngine.playMenuSwitch('market');
     simControllerRef.current?.setMode('market');
   }, []);
 

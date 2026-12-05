@@ -1,27 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
-  Crosshair,
-  Eye,
-  FileText,
+  ChevronsRight,
+  Coins,
   Flame,
-  Layers,
+  Gem,
   Lock,
-  Palette,
-  RotateCcw,
   Shield,
-  ShoppingBag,
-  Sliders,
-  ZoomIn,
-  ZoomOut,
+  Sparkles,
 } from 'lucide-react';
 import {
-  COSMETIC_CATALOG,
   SHIP_CATALOG,
   UPGRADE_CATALOG,
   WEAPON_CATALOG,
@@ -32,14 +23,12 @@ import {
   PrimaryWeaponId,
   SecondaryWeaponId,
   ShipClassId,
+  ShipDefinition,
   UpgradeDefinition,
   UpgradeId,
   WeaponDefinition,
 } from '../game/types';
-import {
-  calculateFleetPower,
-  isShipMissionUnlocked,
-} from '../game/saveManager';
+import { soundEngine } from '../game/audio';
 
 interface HangarViewProps {
   save: PlayerSaveData;
@@ -56,1293 +45,1182 @@ interface HangarViewProps {
   onClose: () => void;
 }
 
-type HangarCategory = 'weapons' | 'modules' | 'defence' | 'cosmetics';
+type UpgradeTab = 'weapons' | 'shield' | 'hull' | 'engine';
 
-interface ComputedLoadoutStats {
-  hull: number;
-  shield: number;
-  speed: number;
-  firepower: number;
-  locks: number;
-  pressureRes: number;
+type WorkshopItem =
+  | { kind: 'upgrade'; def: UpgradeDefinition }
+  | { kind: 'weapon'; def: WeaponDefinition }
+  | { kind: 'ship_engine'; def: ShipDefinition };
+
+interface StatBarSpec {
+  label: string;
+  pct: number;
+  nextPct?: number;
+  valueText: string;
 }
 
-function computeStatsForLoadout(
-  shipId: ShipClassId,
-  primaryId: PrimaryWeaponId,
-  secondaryId: SecondaryWeaponId,
-  activeUpgrades: UpgradeId[],
-  upgradeTiers: Record<UpgradeId, number>,
-): ComputedLoadoutStats {
-  const ship = SHIP_CATALOG.find((s) => s.id === shipId) || SHIP_CATALOG[0];
+const TAB_CONFIG: { id: UpgradeTab; label: string }[] = [
+  { id: 'weapons', label: 'Weapons' },
+  { id: 'shield', label: 'Shield' },
+  { id: 'hull', label: 'Hull' },
+  { id: 'engine', label: 'Engine' },
+];
+
+const WEAPON_UPGRADE_IDS: UpgradeId[] = [
+  'cavitation_overcharge',
+  'quad_torpedo_salvo',
+  'sonar_crit_visor',
+];
+const SHIELD_UPGRADE_IDS: UpgradeId[] = [
+  'voltaic_shield_capacitor',
+  'biolume_siphon_array',
+];
+const HULL_UPGRADE_IDS: UpgradeId[] = [
+  'piezo_hull_regen',
+  'hadal_pressure_Bulkhead',
+];
+const ENGINE_UPGRADE_IDS: UpgradeId[] = ['hydro_thruster_coil'];
+
+const CHAMFER_PILL_CLIP =
+  'polygon(12px 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 12px 100%, 0 50%)';
+const CHAMFER_CTA_CLIP =
+  'polygon(16px 0, calc(100% - 16px) 0, 100% 50%, calc(100% - 16px) 100%, 16px 100%, 0 50%)';
+
+function clampPct(value: number): number {
+  return Math.max(8, Math.min(100, Math.round(value)));
+}
+
+function findUpgrade(id: UpgradeId): UpgradeDefinition | undefined {
+  return UPGRADE_CATALOG.find((u) => u.id === id);
+}
+
+function getTierMultiplier(tier: number): number {
+  if (tier <= 0) return 0;
+  return 1 + (tier - 1) * 0.35;
+}
+
+function buildStatBars(
+  tab: UpgradeTab,
+  item: WorkshopItem,
+  save: PlayerSaveData,
+  activeShip: ShipDefinition,
+): StatBarSpec[] {
   const primary =
-    WEAPON_CATALOG.find((w) => w.id === primaryId) || WEAPON_CATALOG[0];
+    WEAPON_CATALOG.find((w) => w.id === save.equippedPrimaryWeapon) ||
+    WEAPON_CATALOG[0];
   const secondary =
-    WEAPON_CATALOG.find((w) => w.id === secondaryId) || WEAPON_CATALOG[3];
+    WEAPON_CATALOG.find((w) => w.id === save.equippedSecondaryWeapon) ||
+    WEAPON_CATALOG[3];
 
-  const getTierMult = (id: UpgradeId) => {
-    const t = upgradeTiers[id] || 1;
-    return 1 + (t - 1) * 0.25;
-  };
-
-  const cappedUpgrades = activeUpgrades.slice(0, ship.moduleCapacity);
-
-  let hull = ship.baseHull;
-  let shield = ship.baseShield;
-  let speed = ship.baseSpeed;
-  let locks = ship.baseTorpedoLocks + (secondary.lockBonus || 0);
-  let pressureRes = ship.pressureResistancePct;
-
-  const baseDps =
-    (primary.damage / Math.max(0.08, primary.cooldownSeconds)) *
-    ship.cannonDamageMult *
-    ship.fireRateMult;
-  const secDps =
-    (secondary.damage * (ship.secondaryDamageMult || 1)) /
-    Math.max(1.5, secondary.cooldownSeconds * (ship.torpedoCooldownMult || 1));
-  let firepower = Math.round(baseDps * 0.52 + secDps * 0.85);
-
-  if (cappedUpgrades.includes('cavitation_overcharge')) {
-    firepower = Math.round(
-      firepower * (1 + 0.22 * getTierMult('cavitation_overcharge')),
-    );
-  }
-  if (cappedUpgrades.includes('quad_torpedo_salvo')) {
-    const t = upgradeTiers.quad_torpedo_salvo || 1;
-    locks += t >= 3 ? 3 : 2;
-    firepower += 18 * t;
-  }
-  if (cappedUpgrades.includes('piezo_hull_regen')) {
-    hull += Math.round(25 * getTierMult('piezo_hull_regen'));
-  }
-  if (cappedUpgrades.includes('voltaic_shield_capacitor')) {
-    shield += Math.round(35 * getTierMult('voltaic_shield_capacitor'));
-  }
-  if (cappedUpgrades.includes('hydro_thruster_coil')) {
-    speed = +(speed * (1 + 0.16 * getTierMult('hydro_thruster_coil'))).toFixed(1);
-  }
-  if (cappedUpgrades.includes('hadal_pressure_Bulkhead')) {
-    pressureRes = Math.min(
-      92,
-      Math.round(pressureRes + 30 * getTierMult('hadal_pressure_Bulkhead')),
-    );
-    hull += Math.round(18 * getTierMult('hadal_pressure_Bulkhead'));
-  }
-  if (cappedUpgrades.includes('sonar_crit_visor')) {
-    firepower += Math.round(16 * getTierMult('sonar_crit_visor'));
+  if (tab === 'weapons' && item.kind === 'weapon') {
+    const w = item.def;
+    const isPrimary = w.slot === 'primary';
+    const dmgScore = isPrimary ? w.damage * 2.4 : w.damage * 0.72;
+    const rangeScore = w.projectileSpeed * 0.62 + w.lockBonus * 12;
+    const rateScore = isPrimary
+      ? (1 / Math.max(0.06, w.cooldownSeconds)) * 7.2
+      : (1 / Math.max(1.8, w.cooldownSeconds)) * 185;
+    return [
+      {
+        label: 'Damage',
+        pct: clampPct(dmgScore),
+        valueText: `${w.damage}`,
+      },
+      {
+        label: 'Range',
+        pct: clampPct(rangeScore),
+        valueText: `${w.projectileSpeed} m/s`,
+      },
+      {
+        label: 'Fire Rate',
+        pct: clampPct(rateScore),
+        valueText: isPrimary
+          ? `${(1 / Math.max(0.05, w.cooldownSeconds)).toFixed(1)}/s`
+          : `${w.cooldownSeconds}s CD`,
+      },
+    ];
   }
 
-  return { hull, shield, speed, firepower, locks, pressureRes };
+  if (tab === 'weapons' && item.kind === 'upgrade') {
+    const u = item.def;
+    const tier = save.ownedUpgrades.includes(u.id)
+      ? save.upgradeTiers[u.id] || 1
+      : 0;
+    const nextTier = Math.min(u.maxTier, tier + 1);
+    const dmgBase =
+      primary.damage * activeShip.cannonDamageMult * 1.9 +
+      secondary.damage * activeShip.secondaryDamageMult * 0.28;
+    const rangeBase = primary.projectileSpeed * 0.56 + activeShip.sonarDurationBonus * 8;
+    const rateBase = activeShip.fireRateMult * 52;
+
+    const evalWeaponMetrics = (t: number) => {
+      const mult = getTierMultiplier(t);
+      if (u.id === 'cavitation_overcharge') {
+        return {
+          dmg: dmgBase + 16 * mult,
+          rng: rangeBase + 14 * mult,
+          rate: rateBase + 10 * mult,
+        };
+      }
+      if (u.id === 'quad_torpedo_salvo') {
+        return {
+          dmg: dmgBase + 12 * mult,
+          rng: rangeBase + 18 * mult,
+          rate: rateBase + 16 * mult,
+        };
+      }
+      return {
+        dmg: dmgBase + 15 * mult,
+        rng: rangeBase + 22 * mult,
+        rate: rateBase + 7 * mult,
+      };
+    };
+
+    const curr = evalWeaponMetrics(tier);
+    const next = tier < u.maxTier ? evalWeaponMetrics(nextTier) : undefined;
+    return [
+      {
+        label: 'Damage',
+        pct: clampPct(curr.dmg),
+        nextPct: next ? clampPct(next.dmg) : undefined,
+        valueText: `${Math.round(curr.dmg)}`,
+      },
+      {
+        label: 'Range',
+        pct: clampPct(curr.rng),
+        nextPct: next ? clampPct(next.rng) : undefined,
+        valueText: `${Math.round(curr.rng)}%`,
+      },
+      {
+        label: 'Fire Rate',
+        pct: clampPct(curr.rate),
+        nextPct: next ? clampPct(next.rate) : undefined,
+        valueText: `${Math.round(curr.rate)}%`,
+      },
+    ];
+  }
+
+  if (tab === 'shield' && item.kind === 'upgrade') {
+    const u = item.def;
+    const tier = save.ownedUpgrades.includes(u.id)
+      ? save.upgradeTiers[u.id] || 1
+      : 0;
+    const nextTier = Math.min(u.maxTier, tier + 1);
+
+    const evalShield = (t: number) => {
+      const mult = getTierMultiplier(t);
+      const cap =
+        activeShip.baseShield +
+        (u.id === 'voltaic_shield_capacitor' ? 40 * mult : 16 * mult);
+      const regen =
+        42 + (u.id === 'voltaic_shield_capacitor' ? 24 * mult : 22 * mult);
+      const stability =
+        38 +
+        activeShip.pressureResistancePct * 0.45 +
+        (u.id === 'biolume_siphon_array' ? 18 * mult : 12 * mult);
+      return { cap, regen, stability };
+    };
+
+    const curr = evalShield(tier);
+    const next = tier < u.maxTier ? evalShield(nextTier) : undefined;
+    return [
+      {
+        label: 'Capacity',
+        pct: clampPct((curr.cap / 340) * 100),
+        nextPct: next ? clampPct((next.cap / 340) * 100) : undefined,
+        valueText: `${Math.round(curr.cap)} SP`,
+      },
+      {
+        label: 'Regen',
+        pct: clampPct(curr.regen),
+        nextPct: next ? clampPct(next.regen) : undefined,
+        valueText: `${Math.round(curr.regen)}%`,
+      },
+      {
+        label: 'Stability',
+        pct: clampPct(curr.stability),
+        nextPct: next ? clampPct(next.stability) : undefined,
+        valueText: `${Math.round(curr.stability)}%`,
+      },
+    ];
+  }
+
+  if (tab === 'hull' && item.kind === 'upgrade') {
+    const u = item.def;
+    const tier = save.ownedUpgrades.includes(u.id)
+      ? save.upgradeTiers[u.id] || 1
+      : 0;
+    const nextTier = Math.min(u.maxTier, tier + 1);
+
+    const evalHull = (t: number) => {
+      const mult = getTierMultiplier(t);
+      const armor =
+        activeShip.baseHull +
+        (u.id === 'piezo_hull_regen' ? 35 * mult : 25 * mult);
+      const pressure =
+        activeShip.pressureResistancePct +
+        (u.id === 'hadal_pressure_Bulkhead' ? 28 * mult : 18 * mult);
+      const integrity = 48 + 18 * mult;
+      return { armor, pressure: Math.min(96, pressure), integrity };
+    };
+
+    const curr = evalHull(tier);
+    const next = tier < u.maxTier ? evalHull(nextTier) : undefined;
+    return [
+      {
+        label: 'Armor',
+        pct: clampPct((curr.armor / 360) * 100),
+        nextPct: next ? clampPct((next.armor / 360) * 100) : undefined,
+        valueText: `${Math.round(curr.armor)} HP`,
+      },
+      {
+        label: 'Pressure Res',
+        pct: clampPct(curr.pressure),
+        nextPct: next ? clampPct(next.pressure) : undefined,
+        valueText: `${Math.round(curr.pressure)}%`,
+      },
+      {
+        label: 'Integrity',
+        pct: clampPct(curr.integrity),
+        nextPct: next ? clampPct(next.integrity) : undefined,
+        valueText: `${Math.round(curr.integrity)}%`,
+      },
+    ];
+  }
+
+  // Engine tab (hydro_thruster_coil or activeShip thruster preview)
+  if (item.kind === 'upgrade') {
+    const u = item.def;
+    const tier = save.ownedUpgrades.includes(u.id)
+      ? save.upgradeTiers[u.id] || 1
+      : 0;
+    const nextTier = Math.min(u.maxTier, tier + 1);
+
+    const evalEngine = (t: number) => {
+      const mult = getTierMultiplier(t);
+      const thrust = activeShip.baseSpeed * (1 + 0.14 * mult);
+      const agility = activeShip.turnRateMult * 58 + 14 * mult;
+      const boost = activeShip.accelerationMult * 54 + 18 * mult;
+      return { thrust, agility, boost };
+    };
+
+    const curr = evalEngine(tier);
+    const next = tier < u.maxTier ? evalEngine(nextTier) : undefined;
+    return [
+      {
+        label: 'Thrust',
+        pct: clampPct((curr.thrust / 40) * 100),
+        nextPct: next ? clampPct((next.thrust / 40) * 100) : undefined,
+        valueText: `${curr.thrust.toFixed(1)} m/s`,
+      },
+      {
+        label: 'Agility',
+        pct: clampPct(curr.agility),
+        nextPct: next ? clampPct(next.agility) : undefined,
+        valueText: `${Math.round(curr.agility)}%`,
+      },
+      {
+        label: 'Boost',
+        pct: clampPct(curr.boost),
+        nextPct: next ? clampPct(next.boost) : undefined,
+        valueText: `${Math.round(curr.boost)}%`,
+      },
+    ];
+  }
+
+  const ship = item.kind === 'ship_engine' ? item.def : activeShip;
+  return [
+    {
+      label: 'Thrust',
+      pct: clampPct((ship.baseSpeed / 36) * 100),
+      valueText: `${ship.baseSpeed.toFixed(1)} m/s`,
+    },
+    {
+      label: 'Agility',
+      pct: clampPct(ship.turnRateMult * 64),
+      valueText: `${Math.round(ship.turnRateMult * 100)}%`,
+    },
+    {
+      label: 'Boost',
+      pct: clampPct(ship.accelerationMult * 64),
+      valueText: `${Math.round(ship.accelerationMult * 100)}%`,
+    },
+  ];
 }
+
+const UpgradeArtwork: React.FC<{ tab: UpgradeTab; accentHex: string }> = ({
+  tab,
+  accentHex,
+}) => {
+  if (tab === 'weapons') {
+    return (
+      <svg
+        viewBox="0 0 220 180"
+        className="h-40 w-48 sm:h-44 sm:w-52 drop-shadow-[0_14px_26px_rgba(34,211,238,0.4)]"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="wpnMetal" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#94a3b8" />
+            <stop offset="45%" stopColor="#334155" />
+            <stop offset="100%" stopColor="#0f172a" />
+          </linearGradient>
+          <linearGradient id="wpnNavy" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#1e3a5f" />
+            <stop offset="100%" stopColor="#091526" />
+          </linearGradient>
+          <radialGradient id="wpnGlow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#e0f2fe" />
+            <stop offset="45%" stopColor="#22d3ee" />
+            <stop offset="100%" stopColor="#0284c7" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        {/* Turret Pedestal */}
+        <path
+          d="M84 148 L136 148 L128 124 L92 124 Z"
+          fill="url(#wpnNavy)"
+          stroke="#38bdf8"
+          strokeWidth="1.5"
+          strokeOpacity="0.55"
+        />
+        <rect
+          x="74"
+          y="146"
+          width="72"
+          height="10"
+          rx="4"
+          fill="#0f172a"
+          stroke="#22d3ee"
+          strokeOpacity="0.45"
+        />
+        {/* Rear Chassis */}
+        <path
+          d="M95 54 L166 36 L192 62 L182 104 L112 124 L82 98 Z"
+          fill="url(#wpnMetal)"
+          stroke="#64748b"
+          strokeWidth="1.5"
+        />
+        <path
+          d="M110 60 L162 46 L178 66 L168 88 L118 102 Z"
+          fill="url(#wpnNavy)"
+          stroke="#38bdf8"
+          strokeOpacity="0.6"
+        />
+        {/* Upper Cooling Fins & Energy Core */}
+        <path
+          d="M124 44 L152 36 L164 46 L136 56 Z"
+          fill="#22d3ee"
+          fillOpacity="0.85"
+        />
+        <path
+          d="M126 74 L164 62 L166 70 L128 82 Z"
+          fill={accentHex}
+          fillOpacity="0.9"
+        />
+        {/* Twin Heavy Barrels */}
+        <path
+          d="M42 84 L118 62 L126 76 L50 98 Z"
+          fill="url(#wpnMetal)"
+          stroke="#94a3b8"
+          strokeWidth="1.2"
+        />
+        <path
+          d="M66 102 L144 78 L152 94 L74 118 Z"
+          fill="url(#wpnMetal)"
+          stroke="#94a3b8"
+          strokeWidth="1.2"
+        />
+        {/* Cyan Barrel Coils */}
+        <path d="M72 78 L98 70 L101 76 L75 84 Z" fill="#38bdf8" />
+        <path d="M96 96 L124 87 L127 93 L99 102 Z" fill="#38bdf8" />
+        {/* Muzzle Caps & Plasma Glow */}
+        <ellipse
+          cx="45"
+          cy="91"
+          rx="9"
+          ry="11"
+          fill="#0f172a"
+          stroke="#38bdf8"
+          strokeWidth="2"
+        />
+        <circle cx="45" cy="91" r="14" fill="url(#wpnGlow)" />
+        <ellipse
+          cx="69"
+          cy="110"
+          rx="10"
+          ry="12"
+          fill="#0f172a"
+          stroke="#38bdf8"
+          strokeWidth="2"
+        />
+        <circle cx="69" cy="110" r="15" fill="url(#wpnGlow)" />
+      </svg>
+    );
+  }
+
+  if (tab === 'shield') {
+    return (
+      <svg
+        viewBox="0 0 220 180"
+        className="h-40 w-48 sm:h-44 sm:w-52 drop-shadow-[0_14px_26px_rgba(34,211,238,0.4)]"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="shdBody" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#475569" />
+            <stop offset="50%" stopColor="#1e293b" />
+            <stop offset="100%" stopColor="#091526" />
+          </linearGradient>
+          <radialGradient id="shdCore" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#ecfeff" />
+            <stop offset="55%" stopColor="#22d3ee" />
+            <stop offset="100%" stopColor="#0284c7" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        {/* Outer Energy Hex Field */}
+        <polygon
+          points="110,16 172,46 172,118 110,148 48,118 48,46"
+          fill="none"
+          stroke="#22d3ee"
+          strokeWidth="2"
+          strokeDasharray="10 6"
+          strokeOpacity="0.7"
+        />
+        <polygon
+          points="110,26 162,52 162,112 110,138 58,112 58,52"
+          fill="url(#shdBody)"
+          stroke="#38bdf8"
+          strokeWidth="2"
+        />
+        {/* Inner Emitter Frame */}
+        <polygon
+          points="110,42 146,60 146,104 110,122 74,104 74,60"
+          fill="#061428"
+          stroke={accentHex}
+          strokeWidth="2"
+        />
+        {/* Rotating Flux Rings */}
+        <circle
+          cx="110"
+          cy="82"
+          r="28"
+          fill="none"
+          stroke="#7dd3fc"
+          strokeWidth="2.5"
+          strokeDasharray="18 8"
+        />
+        <circle cx="110" cy="82" r="26" fill="url(#shdCore)" />
+        <polygon
+          points="110,62 126,82 110,102 94,82"
+          fill="#e0f2fe"
+          stroke="#38bdf8"
+          strokeWidth="1.5"
+        />
+      </svg>
+    );
+  }
+
+  if (tab === 'hull') {
+    return (
+      <svg
+        viewBox="0 0 220 180"
+        className="h-40 w-48 sm:h-44 sm:w-52 drop-shadow-[0_14px_26px_rgba(34,211,238,0.38)]"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="hullPlate" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#94a3b8" />
+            <stop offset="45%" stopColor="#334155" />
+            <stop offset="100%" stopColor="#0f172a" />
+          </linearGradient>
+        </defs>
+        {/* Outer Reactive Armor Plate */}
+        <path
+          d="M44 36 L110 20 L176 36 L168 112 L110 152 L52 112 Z"
+          fill="url(#hullPlate)"
+          stroke="#64748b"
+          strokeWidth="2"
+        />
+        {/* Layered Bulkhead Ribs */}
+        <path
+          d="M58 46 L110 34 L162 46 L156 104 L110 138 L64 104 Z"
+          fill="#0b1f38"
+          stroke="#38bdf8"
+          strokeWidth="1.8"
+          strokeOpacity="0.75"
+        />
+        {/* Center Spine Conduit */}
+        <path
+          d="M110 36 L110 138"
+          stroke="#22d3ee"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+        />
+        <path
+          d="M64 76 L156 76"
+          stroke={accentHex}
+          strokeWidth="2.5"
+          strokeOpacity="0.85"
+        />
+        {/* Reinforced Rivet Nodes */}
+        {[
+          [72, 54],
+          [148, 54],
+          [76, 100],
+          [144, 100],
+        ].map(([cx, cy], i) => (
+          <circle
+            key={i}
+            cx={cx}
+            cy={cy}
+            r="4"
+            fill="#22d3ee"
+            stroke="#0f172a"
+            strokeWidth="1.5"
+          />
+        ))}
+        {/* Core Crest */}
+        <polygon
+          points="110,58 130,76 110,98 90,76"
+          fill="#164e63"
+          stroke="#67e8f9"
+          strokeWidth="2"
+        />
+      </svg>
+    );
+  }
+
+  // Engine Thruster Turbine
+  return (
+    <svg
+      viewBox="0 0 220 180"
+      className="h-40 w-48 sm:h-44 sm:w-52 drop-shadow-[0_14px_26px_rgba(34,211,238,0.42)]"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="engCasing" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#94a3b8" />
+          <stop offset="50%" stopColor="#1e293b" />
+          <stop offset="100%" stopColor="#091526" />
+        </linearGradient>
+        <linearGradient id="engPlume" x1="100%" y1="50%" x2="0%" y2="50%">
+          <stop offset="0%" stopColor="#e0f2fe" />
+          <stop offset="45%" stopColor="#22d3ee" />
+          <stop offset="100%" stopColor="#0284c7" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {/* Ion Exhaust Plume */}
+      <path d="M24 90 L92 66 L92 114 Z" fill="url(#engPlume)" />
+      {/* Upper & Lower Vector Fins */}
+      <path
+        d="M84 48 L154 34 L170 54 L94 64 Z"
+        fill="url(#engCasing)"
+        stroke="#38bdf8"
+        strokeWidth="1.4"
+      />
+      <path
+        d="M84 132 L154 146 L170 126 L94 116 Z"
+        fill="url(#engCasing)"
+        stroke="#38bdf8"
+        strokeWidth="1.4"
+      />
+      {/* Main Turbine Barrel */}
+      <rect
+        x="78"
+        y="56"
+        width="96"
+        height="68"
+        rx="16"
+        fill="url(#engCasing)"
+        stroke="#64748b"
+        strokeWidth="2"
+      />
+      {/* Glowing Magnetic Coils */}
+      <rect x="96" y="60" width="8" height="60" rx="3" fill="#22d3ee" />
+      <rect x="116" y="60" width="8" height="60" rx="3" fill={accentHex} />
+      <rect x="136" y="60" width="8" height="60" rx="3" fill="#38bdf8" />
+      {/* Nozzle Ring */}
+      <ellipse
+        cx="78"
+        cy="90"
+        rx="14"
+        ry="30"
+        fill="#082f49"
+        stroke="#67e8f9"
+        strokeWidth="2.5"
+      />
+      <ellipse cx="78" cy="90" rx="7" ry="18" fill="#e0f2fe" />
+    </svg>
+  );
+};
 
 export const HangarView: React.FC<HangarViewProps> = ({
   save,
-  onSelectShip,
-  onUnlockShip,
   onSelectPrimaryWeapon,
   onSelectSecondaryWeapon,
   onToggleUpgrade,
   onUpgradeTier,
-  onSelectCosmetic,
-  onUnlockCosmetic,
-  onPreviewShip,
   onOpenMarket,
   onClose,
 }) => {
-  const [category, setCategory] = useState<HangarCategory>('weapons');
-  const [isInspecting3D, setIsInspecting3D] = useState<boolean>(false);
-  const [showSpecSheet, setShowSpecSheet] = useState<boolean>(false);
-  const [previewShipId, setPreviewShipId] = useState<ShipClassId>(
-    save.selectedShip,
-  );
-  const [previewCosmeticId, setPreviewCosmeticId] = useState<CosmeticId>(
-    save.equippedCosmetic,
-  );
-  const [selectedWeaponId, setSelectedWeaponId] = useState<string>(
-    save.equippedPrimaryWeapon,
-  );
-  const [selectedModuleId, setSelectedModuleId] = useState<UpgradeId>(
-    'cavitation_overcharge',
-  );
-  const [selectedDefenceId, setSelectedDefenceId] =
-    useState<UpgradeId>('piezo_hull_regen');
+  const [activeTab, setActiveTab] = useState<UpgradeTab>('weapons');
+  const [selectedByTab, setSelectedByTab] = useState<Record<UpgradeTab, string>>({
+    weapons: 'cavitation_overcharge',
+    shield: 'voltaic_shield_capacitor',
+    hull: 'piezo_hull_regen',
+    engine: 'hydro_thruster_coil',
+  });
 
-  useEffect(() => {
-    onPreviewShip(previewShipId, previewCosmeticId);
-  }, [previewShipId, previewCosmeticId, onPreviewShip]);
+  const activeShip =
+    SHIP_CATALOG.find((s) => s.id === save.selectedShip) || SHIP_CATALOG[0];
 
-  useEffect(() => {
-    setPreviewShipId(save.selectedShip);
-  }, [save.selectedShip]);
-
-  useEffect(() => {
-    setPreviewCosmeticId(save.equippedCosmetic);
-  }, [save.equippedCosmetic]);
-
-  useEffect(() => {
-    window.dispatchEvent(
-      new CustomEvent('pelagic-hangar-camera', {
-        detail: { action: isInspecting3D ? 'centerInspect' : 'splitInspect' },
-      }),
-    );
-    return () => {
-      window.dispatchEvent(
-        new CustomEvent('pelagic-hangar-camera', {
-          detail: { action: 'splitInspect' },
-        }),
+  const tabItems: WorkshopItem[] = useMemo(() => {
+    if (activeTab === 'weapons') {
+      const upgrades = WEAPON_UPGRADE_IDS.map((id) => findUpgrade(id))
+        .filter((u): u is UpgradeDefinition => Boolean(u))
+        .map((def): WorkshopItem => ({ kind: 'upgrade', def }));
+      const weapons = WEAPON_CATALOG.map(
+        (def): WorkshopItem => ({ kind: 'weapon', def }),
       );
-    };
-  }, [isInspecting3D]);
+      return [...upgrades, ...weapons];
+    }
+    if (activeTab === 'shield') {
+      return SHIELD_UPGRADE_IDS.map((id) => findUpgrade(id))
+        .filter((u): u is UpgradeDefinition => Boolean(u))
+        .map((def): WorkshopItem => ({ kind: 'upgrade', def }));
+    }
+    if (activeTab === 'hull') {
+      return HULL_UPGRADE_IDS.map((id) => findUpgrade(id))
+        .filter((u): u is UpgradeDefinition => Boolean(u))
+        .map((def): WorkshopItem => ({ kind: 'upgrade', def }));
+    }
+    const engineUpgrades = ENGINE_UPGRADE_IDS.map((id) => findUpgrade(id))
+      .filter((u): u is UpgradeDefinition => Boolean(u))
+      .map((def): WorkshopItem => ({ kind: 'upgrade', def }));
+    return [...engineUpgrades, { kind: 'ship_engine', def: activeShip }];
+  }, [activeTab, activeShip]);
 
-  const sendCameraCommand = (
-    action: 'zoomIn' | 'zoomOut' | 'resetView' | 'testThrusters',
-  ) => {
-    window.dispatchEvent(
-      new CustomEvent('pelagic-hangar-camera', { detail: { action } }),
+  const currentIndex = useMemo(() => {
+    const selectedId = selectedByTab[activeTab];
+    const idx = tabItems.findIndex((item) => item.def.id === selectedId);
+    return idx >= 0 ? idx : 0;
+  }, [activeTab, selectedByTab, tabItems]);
+
+  const activeItem = tabItems[currentIndex] || tabItems[0];
+
+  const selectItemId = (id: string) => {
+    setSelectedByTab((prev) => ({ ...prev, [activeTab]: id }));
+  };
+
+  const stepItem = (delta: number) => {
+    if (tabItems.length <= 1) return;
+    const nextIdx = (currentIndex + delta + tabItems.length) % tabItems.length;
+    selectItemId(tabItems[nextIdx].def.id);
+  };
+
+  const statBars = useMemo(
+    () => buildStatBars(activeTab, activeItem, save, activeShip),
+    [activeTab, activeItem, save, activeShip],
+  );
+
+  // Derive item status, cost, and primary/secondary actions
+  let itemTitle = activeItem.def.name;
+  let itemSubTag = '';
+  let levelBadge: React.ReactNode = null;
+  let equipToggleButton: React.ReactNode = null;
+  let costCredit = 0;
+  let costMaterial = 0;
+  let costStatusText: string | null = null;
+  let ctaLabel = 'Upgrade';
+  let ctaDisabled = false;
+  let ctaTone: 'gold' | 'cyan' | 'muted' = 'gold';
+  let nextHintText = '';
+  let handlePrimaryCta = () => {};
+
+  if (activeItem.kind === 'upgrade') {
+    const upg = activeItem.def;
+    const isOwned = save.ownedUpgrades.includes(upg.id);
+    const isEquipped = save.activeUpgrades.includes(upg.id);
+    const currentTier = isOwned ? save.upgradeTiers[upg.id] || 1 : 0;
+    const isMax = isOwned && currentTier >= upg.maxTier;
+    const slotsFull =
+      !isEquipped && save.activeUpgrades.length >= activeShip.moduleCapacity;
+
+    itemSubTag = upg.shortTag;
+    levelBadge = (
+      <div className="flex flex-wrap items-center gap-2.5">
+        <span className="font-mono text-sm sm:text-base font-bold text-white">
+          Lv.{' '}
+          <span className="text-amber-300">
+            {currentTier} / {upg.maxTier}
+          </span>
+        </span>
+        <span className="rounded-full border border-cyan-400/25 bg-slate-950/60 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-200">
+          Slots {save.activeUpgrades.length}/{activeShip.moduleCapacity}
+        </span>
+      </div>
     );
-  };
 
-  const currentShipIndex = Math.max(
-    0,
-    SHIP_CATALOG.findIndex((s) => s.id === previewShipId),
-  );
-  const currentShipDef = SHIP_CATALOG[currentShipIndex] || SHIP_CATALOG[0];
-  const currentShipTier = currentShipDef.tier || currentShipIndex + 1;
-  const maxModuleSlots = currentShipDef.moduleCapacity;
-  const fleetPower = calculateFleetPower(save);
-
-  const stepPreviewShip = (delta: number) => {
-    const nextIdx =
-      (currentShipIndex + delta + SHIP_CATALOG.length) % SHIP_CATALOG.length;
-    setPreviewShipId(SHIP_CATALOG[nextIdx].id);
-  };
-
-  const tacticalModules = useMemo(
-    () =>
-      UPGRADE_CATALOG.filter(
-        (u) => u.category === 'weapons' || u.category === 'optics',
-      ),
-    [],
-  );
-  const defenceModules = useMemo(
-    () =>
-      UPGRADE_CATALOG.filter(
-        (u) => u.category === 'defense' || u.category === 'mobility',
-      ),
-    [],
-  );
-
-  const currentStats = useMemo(
-    () =>
-      computeStatsForLoadout(
-        save.selectedShip,
-        save.equippedPrimaryWeapon,
-        save.equippedSecondaryWeapon,
-        save.activeUpgrades,
-        save.upgradeTiers,
-      ),
-    [save],
-  );
-
-  const candidateStats = useMemo(() => {
-    let nextPrimary = save.equippedPrimaryWeapon;
-    let nextSecondary = save.equippedSecondaryWeapon;
-    let nextUpgrades = [...save.activeUpgrades];
-
-    if (category === 'weapons') {
-      const w = WEAPON_CATALOG.find((item) => item.id === selectedWeaponId);
-      if (w?.slot === 'primary') nextPrimary = w.id as PrimaryWeaponId;
-      if (w?.slot === 'secondary') nextSecondary = w.id as SecondaryWeaponId;
-    } else if (category === 'modules') {
-      if (!nextUpgrades.includes(selectedModuleId)) {
-        nextUpgrades = [...nextUpgrades, selectedModuleId];
-      }
-    } else if (category === 'defence') {
-      if (!nextUpgrades.includes(selectedDefenceId)) {
-        nextUpgrades = [...nextUpgrades, selectedDefenceId];
-      }
+    if (isOwned) {
+      equipToggleButton = (
+        <button
+          onClick={() => onToggleUpgrade(upg.id)}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
+            isEquipped
+              ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+              : slotsFull
+                ? 'border-amber-400/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                : 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
+          }`}
+        >
+          {isEquipped ? (
+            <>
+              <Check className="h-3.5 w-3.5" />
+              <span>Active Module · Unequip</span>
+            </>
+          ) : (
+            <span>{slotsFull ? 'Swap into Active Slot' : 'Equip Module'}</span>
+          )}
+        </button>
+      );
     }
 
-    return computeStatsForLoadout(
-      previewShipId,
-      nextPrimary,
-      nextSecondary,
-      nextUpgrades,
-      save.upgradeTiers,
+    if (!isOwned) {
+      costCredit = upg.cost;
+      costMaterial = 0;
+      const canAfford = save.salvageCredits >= costCredit;
+      ctaLabel = 'Upgrade';
+      ctaDisabled = !canAfford;
+      ctaTone = canAfford ? 'gold' : 'muted';
+      nextHintText = `Install Lv. 1 · ${upg.statSummary}`;
+      handlePrimaryCta = () => {
+        if (canAfford) onToggleUpgrade(upg.id);
+      };
+    } else if (!isMax) {
+      costCredit = Math.round(upg.cost * 0.65 * currentTier);
+      costMaterial = Math.max(1, currentTier);
+      const canAfford =
+        save.salvageCredits >= costCredit &&
+        save.abyssalMaterials >= costMaterial;
+      ctaLabel = 'Upgrade';
+      ctaDisabled = !canAfford;
+      ctaTone = canAfford ? 'gold' : 'muted';
+      nextHintText = `Next Lv. ${currentTier + 1} · ${upg.statSummary}`;
+      handlePrimaryCta = () => {
+        if (canAfford) onUpgradeTier(upg.id);
+      };
+    } else {
+      costStatusText = 'Max Tier';
+      ctaLabel = 'Maxed';
+      ctaDisabled = true;
+      ctaTone = 'muted';
+      nextHintText = `Mastered · ${upg.statSummary}`;
+    }
+  } else if (activeItem.kind === 'weapon') {
+    const wpn = activeItem.def;
+    const isOwned = save.ownedWeapons.includes(wpn.id);
+    const isEquipped =
+      save.equippedPrimaryWeapon === wpn.id ||
+      save.equippedSecondaryWeapon === wpn.id;
+
+    itemSubTag = wpn.shortTag;
+    levelBadge = (
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          className={`font-mono text-sm sm:text-base font-bold ${
+            isEquipped
+              ? 'text-amber-300'
+              : isOwned
+                ? 'text-cyan-300'
+                : 'text-slate-300'
+          }`}
+        >
+          {isEquipped
+            ? 'Equipped · Active'
+            : isOwned
+              ? 'Owned · Standby'
+              : 'Locked · Market'}
+        </span>
+      </div>
     );
-  }, [
-    previewShipId,
-    category,
-    selectedWeaponId,
-    selectedModuleId,
-    selectedDefenceId,
-    save,
-  ]);
 
-  const statRows = [
-    {
-      label: 'Hull',
-      unit: '',
-      curr: currentStats.hull,
-      next: candidateStats.hull,
-      max: 400,
-      color: 'bg-emerald-400',
-    },
-    {
-      label: 'Shield',
-      unit: '',
-      curr: currentStats.shield,
-      next: candidateStats.shield,
-      max: 380,
-      color: 'bg-cyan-400',
-    },
-    {
-      label: 'Power',
-      unit: '',
-      curr: currentStats.firepower,
-      next: candidateStats.firepower,
-      max: 500,
-      color: 'bg-amber-400',
-    },
-    {
-      label: 'Speed',
-      unit: '',
-      curr: currentStats.speed,
-      next: candidateStats.speed,
-      max: 36,
-      color: 'bg-sky-400',
-    },
-    {
-      label: 'Locks',
-      unit: '',
-      curr: currentStats.locks,
-      next: candidateStats.locks,
-      max: 12,
-      color: 'bg-fuchsia-400',
-    },
-    {
-      label: 'Depth',
-      unit: '%',
-      curr: currentStats.pressureRes,
-      next: candidateStats.pressureRes,
-      max: 95,
-      color: 'bg-teal-400',
-    },
-  ];
+    if (isOwned && !isEquipped) {
+      equipToggleButton = (
+        <button
+          onClick={() =>
+            wpn.slot === 'primary'
+              ? onSelectPrimaryWeapon(wpn.id as PrimaryWeaponId)
+              : onSelectSecondaryWeapon(wpn.id as SecondaryWeaponId)
+          }
+          className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/45 bg-cyan-500/15 px-3 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 transition cursor-pointer"
+        >
+          <span>Equip {wpn.slot === 'primary' ? 'Primary' : 'Torpedo'}</span>
+        </button>
+      );
+    }
 
-  const activeWeaponDetail: WeaponDefinition =
-    WEAPON_CATALOG.find((w) => w.id === selectedWeaponId) || WEAPON_CATALOG[0];
-  const activeModuleDetail: UpgradeDefinition =
-    UPGRADE_CATALOG.find(
-      (u) =>
-        u.id ===
-        (category === 'defence' ? selectedDefenceId : selectedModuleId),
-    ) || UPGRADE_CATALOG[0];
-  const activeCosmeticDetail =
-    COSMETIC_CATALOG.find((c) => c.id === previewCosmeticId) ||
-    COSMETIC_CATALOG[0];
+    if (isEquipped) {
+      costStatusText = 'Active Bay';
+      ctaLabel = 'Equipped';
+      ctaDisabled = true;
+      ctaTone = 'muted';
+      nextHintText = wpn.statSummary;
+    } else if (isOwned) {
+      costStatusText = 'Owned';
+      ctaLabel = 'Equip';
+      ctaDisabled = false;
+      ctaTone = 'gold';
+      nextHintText = wpn.statSummary;
+      handlePrimaryCta = () =>
+        wpn.slot === 'primary'
+          ? onSelectPrimaryWeapon(wpn.id as PrimaryWeaponId)
+          : onSelectSecondaryWeapon(wpn.id as SecondaryWeaponId);
+    } else {
+      costCredit = wpn.costCredits;
+      costMaterial = wpn.costMaterials;
+      ctaLabel = 'Market';
+      ctaDisabled = false;
+      ctaTone = 'cyan';
+      nextHintText = `Unlock weapon in Abyssal Market · ${wpn.statSummary}`;
+      handlePrimaryCta = onOpenMarket;
+    }
+  } else {
+    const ship = activeItem.def;
+    itemTitle = `${ship.name} · Thrusters`;
+    itemSubTag = ship.boostSignatureLabel;
+    levelBadge = (
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono text-sm sm:text-base font-bold text-amber-300">
+          Tier {ship.tier} · Active Hull
+        </span>
+      </div>
+    );
+    equipToggleButton = (
+      <button
+        onClick={() =>
+          window.dispatchEvent(
+            new CustomEvent('pelagic-hangar-camera', {
+              detail: { action: 'testThrusters' },
+            }),
+          )
+        }
+        className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/45 bg-cyan-500/15 px-3 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 transition cursor-pointer"
+      >
+        <Flame className="h-3.5 w-3.5 text-cyan-300" />
+        <span>Test Thrusters</span>
+      </button>
+    );
+    costStatusText = 'Active Drive';
+    ctaLabel = 'Market';
+    ctaDisabled = false;
+    ctaTone = 'cyan';
+    nextHintText = `${ship.roleTitle} · ${ship.evadeSignatureLabel}`;
+    handlePrimaryCta = onOpenMarket;
+  }
 
-  const shipOwned = save.ownedShips.includes(currentShipDef.id);
-  const shipEquipped = save.selectedShip === currentShipDef.id;
-  const shipMissionUnlocked = isShipMissionUnlocked(currentShipDef, save);
-  const canAffordShip =
-    shipMissionUnlocked &&
-    save.salvageCredits >= currentShipDef.costCredits &&
-    save.abyssalMaterials >= currentShipDef.costMaterials;
+  const canAffordCost =
+    save.salvageCredits >= costCredit && save.abyssalMaterials >= costMaterial;
+  const itemAccentHex = activeItem.def.accentColor;
 
-  /* =======================================================================
-   * FULLSCREEN 3D SHIP INSPECTION VIEWPORT
-   * ===================================================================== */
-  if (isInspecting3D) {
-    return (
-      <div className="relative h-full w-full flex flex-col justify-between p-3 sm:p-5 pt-safe pb-safe px-safe pointer-events-none select-none overflow-hidden">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="pointer-events-auto rounded-2xl bg-slate-950/85 backdrop-blur-md ring-1 ring-white/15 px-3.5 py-2.5 shadow-xl max-w-xs sm:max-w-md">
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
-              <span className="font-mono font-bold text-amber-300">
-                TIER {currentShipTier}/{SHIP_CATALOG.length}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span
-                className="font-semibold"
-                style={{ color: currentShipDef.accentColor }}
-              >
-                {currentShipDef.rarity}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="truncate text-slate-200">
-                {currentShipDef.roleTitle}
-              </span>
-            </div>
-            <h1 className="font-display text-lg sm:text-xl font-bold text-white truncate">
-              {currentShipDef.name}
-            </h1>
-            <p className="text-[11px] text-slate-300 truncate">
-              {currentShipDef.subtitle}
-            </p>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              {shipOwned ? (
-                <button
-                  onClick={() => onSelectShip(currentShipDef.id)}
-                  className={`min-h-[40px] rounded-xl px-3.5 text-xs font-bold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                    shipEquipped
-                      ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/50'
-                      : 'bg-cyan-400 text-slate-950'
-                  }`}
-                >
-                  {shipEquipped ? (
-                    <>
-                      <Check className="h-3.5 w-3.5" /> Active
-                    </>
-                  ) : (
-                    'Deploy Hull'
-                  )}
-                </button>
-              ) : (
-                <button
-                  onClick={() => onUnlockShip(currentShipDef.id)}
-                  disabled={!canAffordShip}
-                  title={currentShipDef.unlockRequirementText}
-                  className={`min-h-[40px] rounded-xl px-3.5 text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap ${
-                    canAffordShip
-                      ? 'bg-amber-400 text-slate-950 cursor-pointer'
-                      : 'bg-slate-900 text-slate-400 ring-1 ring-white/10 cursor-not-allowed'
-                  }`}
-                >
-                  <Lock className="h-3.5 w-3.5" />
-                  <span>
-                    {!shipMissionUnlocked
-                      ? currentShipDef.unlockRequirementText
-                      : `Unlock ${currentShipDef.costCredits} CR${
-                          currentShipDef.costMaterials > 0
-                            ? ` + ${currentShipDef.costMaterials} AL`
-                            : ''
-                        }`}
-                  </span>
-                </button>
-              )}
+  return (
+    <div className="h-full w-full flex flex-col justify-center px-1 sm:px-3 py-1 sm:py-2 overflow-y-auto no-scrollbar">
+      <style>{`
+        @keyframes pvHangarFloat {
+          0%, 100% { transform: translateY(0px); }
+          50% { transform: translateY(-7px); }
+        }
+        .pv-hangar-float {
+          animation: pvHangarFloat 4.2s ease-in-out infinite;
+        }
+      `}</style>
 
-              <button
-                onClick={() => setShowSpecSheet((prev) => !prev)}
-                className="min-h-[40px] rounded-xl bg-slate-900/90 ring-1 ring-white/15 px-3 text-xs font-semibold text-cyan-200 hover:bg-white/10 transition cursor-pointer flex items-center gap-1 whitespace-nowrap"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                <span>Specs</span>
-                {showSpecSheet ? (
-                  <ChevronUp className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                )}
-              </button>
-            </div>
-
-            {showSpecSheet && (
-              <div className="mt-2.5 max-h-[42dvh] overflow-y-auto space-y-2 border-t border-white/10 pt-2.5 text-[11px] leading-relaxed text-slate-200">
-                <div>
-                  <span className="font-semibold text-fuchsia-300">
-                    Active — {currentShipDef.activeAbility.name}
-                  </span>
-                  <span className="text-slate-400 ml-1.5 font-mono text-[10px]">
-                    ({currentShipDef.activeAbility.cooldownSeconds}s CD ·{' '}
-                    {currentShipDef.activeAbility.durationSeconds}s)
-                  </span>
-                  <p className="text-slate-300 mt-0.5">
-                    {currentShipDef.activeAbility.description}
-                  </p>
-                </div>
-                <div>
-                  <span className="font-semibold text-cyan-300">
-                    Passive — {currentShipDef.passiveAbility.name}
-                  </span>
-                  <p className="text-slate-300 mt-0.5">
-                    {currentShipDef.passiveAbility.description}
-                  </p>
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-300">
-                  <div>
-                    <span className="text-slate-400">Primary:</span>{' '}
-                    {currentShipDef.primaryWeaponLabel}
-                  </div>
-                  <div>
-                    <span className="text-slate-400">Secondary:</span>{' '}
-                    {currentShipDef.secondaryWeaponLabel}
-                  </div>
-                </div>
-                <div className="text-[10px] text-amber-200/90">
-                  {currentShipDef.tradeOffText}
-                </div>
-                <p className="text-[10px] text-slate-400 italic">
-                  {currentShipDef.loreText}
-                </p>
-              </div>
-            )}
-          </div>
-
-          <div className="pointer-events-auto flex items-center gap-1.5">
-            <div className="flex items-center gap-1 rounded-2xl bg-slate-950/80 backdrop-blur-md ring-1 ring-white/15 p-1">
-              <button
-                onClick={() => sendCameraCommand('zoomIn')}
-                aria-label="Zoom In"
-                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-200 hover:bg-white/10 active:scale-95 transition cursor-pointer"
-              >
-                <ZoomIn className="h-4 w-4" />
-              </button>
-              <button
-                onClick={() => sendCameraCommand('zoomOut')}
-                aria-label="Zoom Out"
-                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-200 hover:bg-white/10 active:scale-95 transition cursor-pointer"
-              >
-                <ZoomOut className="h-4 w-4" />
-              </button>
-              <button
-                onClick={() => sendCameraCommand('resetView')}
-                aria-label="Reset View"
-                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-200 hover:bg-white/10 active:scale-95 transition cursor-pointer"
-              >
-                <RotateCcw className="h-4 w-4" />
-              </button>
-              <button
-                onClick={() => sendCameraCommand('testThrusters')}
-                aria-label="Ignite Thrusters"
-                className="flex min-h-[44px] min-w-[44px] sm:px-3 items-center justify-center gap-1.5 rounded-xl bg-cyan-500/20 text-cyan-200 active:scale-95 transition cursor-pointer"
-              >
-                <Flame className="h-4 w-4 text-cyan-300" />
-                <span className="hidden sm:inline text-xs font-semibold">
-                  Ignite
-                </span>
-              </button>
-            </div>
-
-            <button
-              onClick={() => setIsInspecting3D(false)}
-              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-2xl bg-cyan-400 px-3.5 py-2 font-display text-xs font-bold text-slate-950 shadow-lg active:scale-95 transition cursor-pointer whitespace-nowrap"
-            >
-              <Layers className="h-4 w-4" />
-              <span>Loadout</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="my-auto pointer-events-none flex justify-center">
-          <div className="rounded-xl bg-slate-950/60 px-3 py-1 text-[11px] text-slate-300 ring-1 ring-white/10">
-            Swipe 360° · Pinch to Zoom
-          </div>
-        </div>
-
-        {/* Fullscreen 3D Bottom Prev/Next + 12-Tier Progression Bar + Paint Switcher */}
-        <div className="pointer-events-auto flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-2">
-          <div className="flex-1 rounded-2xl bg-slate-950/88 backdrop-blur-md ring-1 ring-white/15 p-2.5 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <button
-                onClick={() => stepPreviewShip(-1)}
-                aria-label="Previous Ship"
-                className="min-h-[42px] px-3 rounded-xl bg-slate-900/90 border border-white/15 text-slate-200 hover:bg-white/10 active:scale-95 transition cursor-pointer flex items-center gap-1 text-xs font-bold shrink-0"
-              >
-                <ChevronLeft className="h-4 w-4" />
-                <span>Prev</span>
-              </button>
-
-              <div className="min-w-0 text-center flex-1">
-                <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-white truncate">
-                  <span className="font-mono text-amber-300">
-                    T{currentShipTier}
-                  </span>
-                  <span className="truncate">{currentShipDef.name}</span>
-                  {shipEquipped ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                  ) : !shipOwned ? (
-                    <Lock className="h-3 w-3 text-amber-400 shrink-0" />
-                  ) : null}
-                </div>
-                <div className="text-[10px] text-slate-400 truncate">
-                  {currentShipDef.baseHull} HP · {currentShipDef.baseShield} SP ·{' '}
-                  {currentShipDef.baseSpeed} m/s · {currentShipDef.baseTorpedoLocks} Locks ·{' '}
-                  {currentShipDef.moduleCapacity} Slots
-                </div>
-              </div>
-
-              <button
-                onClick={() => stepPreviewShip(1)}
-                aria-label="Next Ship"
-                className="min-h-[42px] px-3 rounded-xl bg-slate-900/90 border border-white/15 text-slate-200 hover:bg-white/10 active:scale-95 transition cursor-pointer flex items-center gap-1 text-xs font-bold shrink-0"
-              >
-                <span>Next</span>
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Interactive 12-Tier Progression Bar */}
-            <div className="grid grid-cols-12 gap-1 pt-0.5">
-              {SHIP_CATALOG.map((ship, idx) => {
-                const isCurr = ship.id === previewShipId;
-                const isOwn = save.ownedShips.includes(ship.id);
-                const isEq = save.selectedShip === ship.id;
+      <div className="mx-auto w-full max-w-5xl flex flex-col gap-2.5 sm:gap-3">
+        {/* Top Row: Category Tabs (Weapons | Shield | Hull | Engine) + Mobile Back */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {TAB_CONFIG.map((tab, tabIdx) => {
+              const isActive = activeTab === tab.id;
+              const selectTab = () => {
+                if (tab.id !== activeTab) {
+                  soundEngine.playTabSwitch(tabIdx);
+                  setActiveTab(tab.id);
+                }
+              };
+              if (isActive) {
                 return (
-                  <button
-                    key={ship.id}
-                    onClick={() => setPreviewShipId(ship.id)}
-                    title={`Tier ${idx + 1}: ${ship.name}`}
-                    className={`h-5 rounded-md font-mono text-[9px] font-bold transition cursor-pointer flex items-center justify-center border ${
-                      isCurr
-                        ? 'bg-cyan-400 text-slate-950 border-white shadow-[0_0_10px_rgba(34,211,238,0.6)] scale-105'
-                        : isEq
-                          ? 'bg-emerald-500/35 text-emerald-200 border-emerald-400/60'
-                          : isOwn
-                            ? 'bg-slate-800 text-cyan-200 border-cyan-500/30'
-                            : 'bg-slate-900/80 text-slate-500 border-white/10'
-                    }`}
+                  <div
+                    key={tab.id}
+                    style={{ clipPath: CHAMFER_PILL_CLIP }}
+                    className="bg-gradient-to-r from-cyan-300 via-sky-300 to-cyan-200 p-[1.5px] shadow-[0_0_20px_rgba(34,211,238,0.6)]"
                   >
-                    {idx + 1}
-                  </button>
+                    <button
+                      onClick={selectTab}
+                      style={{ clipPath: CHAMFER_PILL_CLIP }}
+                      className="min-h-[38px] sm:min-h-[42px] bg-gradient-to-r from-[#07306f] via-[#0c5ac2] to-[#0891b2] px-5 sm:px-7 py-1.5 font-display text-xs sm:text-sm font-bold tracking-wide text-white cursor-pointer transition"
+                    >
+                      {tab.label}
+                    </button>
+                  </div>
                 );
-              })}
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-slate-950/88 backdrop-blur-md ring-1 ring-white/15 p-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {COSMETIC_CATALOG.map((cos) => {
-              const active = previewCosmeticId === cos.id;
+              }
               return (
                 <button
-                  key={cos.id}
-                  onClick={() => setPreviewCosmeticId(cos.id)}
-                  className={`min-h-[44px] min-w-[44px] rounded-xl border p-1.5 flex items-center justify-center transition cursor-pointer shrink-0 ${
-                    active
-                      ? 'border-cyan-400 bg-cyan-500/20 scale-105'
-                      : 'border-white/10 bg-slate-900/60'
-                  }`}
+                  key={tab.id}
+                  onClick={selectTab}
+                  style={{ clipPath: CHAMFER_PILL_CLIP }}
+                  className="min-h-[38px] sm:min-h-[42px] bg-slate-950/65 hover:bg-slate-900/85 border border-cyan-400/15 px-4 sm:px-6 py-1.5 font-display text-xs sm:text-sm font-semibold tracking-wide text-slate-300 hover:text-white cursor-pointer transition"
                 >
-                  <span
-                    className="h-6 w-6 rounded-full border border-white/40"
-                    style={{ backgroundColor: cos.accentHex }}
-                  />
+                  {tab.label}
                 </button>
               );
             })}
           </div>
-        </div>
-      </div>
-    );
-  }
 
-  /* =======================================================================
-   * MOBILE HANGAR: UPPER LIVE 3D STAGE + BOTTOM/SIDE SLIDE-UP SHEET
-   * ===================================================================== */
-  return (
-    <div className="pointer-events-none relative h-full w-full flex flex-col justify-between select-none overflow-hidden">
-      {/* Top Floating Bar over Live 3D Ship */}
-      <div className="pointer-events-auto relative z-20 flex items-center justify-between gap-2 bg-gradient-to-b from-slate-950/90 via-slate-950/55 to-transparent px-3 sm:px-5 pt-2.5 pb-4 pt-safe px-safe">
-        <div className="flex items-center gap-2 min-w-0">
           <button
             onClick={onClose}
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-2xl bg-slate-950/80 ring-1 ring-white/15 px-3 text-xs font-semibold text-slate-200 active:scale-95 transition cursor-pointer shrink-0"
+            className="sm:hidden inline-flex items-center gap-1 rounded-full border border-cyan-400/30 bg-slate-950/75 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 active:scale-95 transition cursor-pointer"
           >
-            <ArrowLeft className="h-4 w-4" />
-            <span>Berth</span>
-          </button>
-
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[11px] text-cyan-400 font-medium">
-              <span className="font-mono font-bold text-amber-300">
-                TIER {currentShipTier}/{SHIP_CATALOG.length}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono text-emerald-300 tabular-nums">
-                {fleetPower} PWR
-              </span>
-            </div>
-            <h2 className="font-display text-sm sm:text-lg font-bold text-white truncate">
-              {currentShipDef.name}
-            </h2>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <div className="hidden sm:flex min-h-[44px] items-center gap-2 rounded-2xl bg-slate-950/80 ring-1 ring-white/15 px-3 font-mono text-xs tabular-nums">
-            <span className="text-amber-300 font-bold">
-              {save.salvageCredits.toLocaleString()} CR
-            </span>
-            <span className="text-fuchsia-300 font-bold">
-              {save.abyssalMaterials} AL
-            </span>
-          </div>
-
-          <button
-            onClick={() => sendCameraCommand('testThrusters')}
-            aria-label="Ignite Thrusters"
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl bg-cyan-500/20 ring-1 ring-cyan-400/45 text-cyan-200 active:scale-95 transition cursor-pointer"
-          >
-            <Flame className="h-4 w-4" />
-          </button>
-
-          <button
-            onClick={() => setIsInspecting3D(true)}
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-2xl bg-cyan-500/20 ring-1 ring-cyan-400/50 px-3 text-xs font-bold text-cyan-200 active:scale-95 transition cursor-pointer whitespace-nowrap"
-          >
-            <Eye className="h-4 w-4" />
-            <span>3D View</span>
-          </button>
-
-          <button
-            onClick={onOpenMarket}
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-2xl bg-amber-500/20 ring-1 ring-amber-400/45 px-3 text-xs font-bold text-amber-200 active:scale-95 transition cursor-pointer whitespace-nowrap"
-          >
-            <ShoppingBag className="h-4 w-4" />
-            <span className="hidden xs:inline">Shop</span>
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Lobby</span>
           </button>
         </div>
-      </div>
 
-      {/* Responsive Container: Top space stays transparent on Portrait for 3D ship */}
-      <div className="flex-1 flex flex-col lg:flex-row lg:items-end lg:justify-end overflow-hidden pointer-events-none">
-        {/* Transparent 3D Showcase Touch Window (clicks/swipes go directly to 3D Canvas) */}
-        <div className="flex-1 min-h-[22dvh] pointer-events-none flex items-end justify-center pb-2">
-          <span className="rounded-xl bg-slate-950/50 px-2.5 py-1 text-[10px] text-slate-300/80 ring-1 ring-white/10">
-            Drag Ship to Rotate · Pinch Zoom
-          </span>
-        </div>
+        {/* Main Center Glass Showcase Card + Right Action Block */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-stretch">
+          {/* Center Dark-Cyan Glass Showcase Card */}
+          <div className="lg:col-span-9 relative rounded-2xl border border-cyan-400/25 bg-[#04182b]/78 backdrop-blur-xl shadow-[0_18px_50px_rgba(2,12,28,0.82)] overflow-hidden">
+            {/* Subtle Top Specular Line */}
+            <div className="pointer-events-none absolute inset-x-6 top-0 h-[1px] bg-gradient-to-r from-transparent via-cyan-300/60 to-transparent" />
 
-        {/* Slide-Up Mobile Sheet (Bottom on Portrait/Compact, Right Drawer on Wide Landscape) */}
-        <div className="pointer-events-auto animate-panel-up w-full lg:w-[540px] lg:h-[calc(100%-12px)] lg:mr-4 lg:mb-3 max-h-[68dvh] lg:max-h-none flex flex-col rounded-t-3xl lg:rounded-3xl bg-slate-950/92 backdrop-blur-xl border-t lg:border border-white/15 shadow-[0_-18px_50px_rgba(0,0,0,0.85)] overflow-hidden">
-          {/* Drag Handle + Prev/Next Ship Navigator + 12-Tier Progression Bar */}
-          <div className="px-3 pt-2.5 pb-2 border-b border-white/10 space-y-2 shrink-0">
-            <div className="mx-auto h-1 w-10 rounded-full bg-white/20 lg:hidden" />
-
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => stepPreviewShip(-1)}
-                aria-label="Previous Ship"
-                className="min-h-[44px] min-w-[42px] px-2.5 rounded-xl bg-slate-900/90 border border-white/15 text-slate-200 hover:bg-white/10 active:scale-95 transition cursor-pointer flex items-center justify-center shrink-0"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-
-              <div className="flex-1 min-w-0 rounded-xl bg-slate-900/75 border border-cyan-400/35 px-2.5 py-1.5 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-white truncate">
-                    <span className="font-mono text-amber-300 shrink-0">
-                      TIER {currentShipTier}/{SHIP_CATALOG.length}
-                    </span>
-                    <span aria-hidden="true" className="text-slate-500">
-                      ·
-                    </span>
-                    <span className="truncate">{currentShipDef.name}</span>
-                  </div>
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-5 items-center p-4 sm:p-6">
+              {/* Left Visual Bay (Holographic Platform Rings + Artwork + Item Stepper) */}
+              <div className="md:col-span-5 relative flex flex-col items-center justify-center py-2">
+                <div className="relative flex h-48 sm:h-52 w-full items-center justify-center">
+                  {/* Ambient Cyan Halo */}
                   <div
-                    className="text-[10px] font-medium truncate"
-                    style={{ color: currentShipDef.accentColor }}
-                  >
-                    {currentShipDef.subtitle}
+                    className="pointer-events-none absolute h-40 w-40 rounded-full blur-2xl opacity-35"
+                    style={{ backgroundColor: itemAccentHex }}
+                  />
+
+                  {/* Concentric Holographic Platform Rings */}
+                  <div className="pointer-events-none absolute bottom-3 h-16 w-48 sm:w-52 rounded-[100%] border border-cyan-300/50 bg-cyan-500/10 shadow-[0_0_26px_rgba(34,211,238,0.4)]" />
+                  <div className="pointer-events-none absolute bottom-4 h-12 w-36 sm:w-40 rounded-[100%] border border-cyan-200/70 bg-cyan-400/15" />
+                  <div className="pointer-events-none absolute bottom-5 h-7 w-24 rounded-[100%] bg-cyan-300/25 blur-sm" />
+
+                  {/* Prev / Next Item Selector Arrows */}
+                  {tabItems.length > 1 && (
+                    <>
+                      <button
+                        onClick={() => stepItem(-1)}
+                        aria-label="Previous upgrade item"
+                        className="absolute left-0 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-cyan-400/30 bg-slate-950/75 text-cyan-200 hover:border-cyan-300 hover:text-white active:scale-95 transition cursor-pointer"
+                      >
+                        <ChevronLeft className="h-4 w-4" />
+                      </button>
+                      <button
+                        onClick={() => stepItem(1)}
+                        aria-label="Next upgrade item"
+                        className="absolute right-0 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-cyan-400/30 bg-slate-950/75 text-cyan-200 hover:border-cyan-300 hover:text-white active:scale-95 transition cursor-pointer"
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
+                    </>
+                  )}
+
+                  {/* Floating Category Artwork */}
+                  <div className="pv-hangar-float relative z-[1] -translate-y-2">
+                    <UpgradeArtwork tab={activeTab} accentHex={itemAccentHex} />
                   </div>
                 </div>
-                {shipEquipped ? (
-                  <Check className="h-4 w-4 text-emerald-300 shrink-0" />
-                ) : !shipOwned ? (
-                  <Lock className="h-3.5 w-3.5 text-amber-300 shrink-0" />
-                ) : null}
+
+                {/* Compact Item Selector Chips when tab has multiple items */}
+                {tabItems.length > 1 && (
+                  <div className="mt-1 flex flex-wrap items-center justify-center gap-1.5 max-w-full">
+                    {tabItems.map((item) => {
+                      const selected = item.def.id === activeItem.def.id;
+                      const shortLabel =
+                        item.kind === 'ship_engine'
+                          ? item.def.name
+                          : item.def.name.split(' ').slice(0, 2).join(' ');
+                      const isOwned =
+                        item.kind === 'upgrade'
+                          ? save.ownedUpgrades.includes(item.def.id)
+                          : item.kind === 'weapon'
+                            ? save.ownedWeapons.includes(item.def.id)
+                            : true;
+                      return (
+                        <button
+                          key={item.def.id}
+                          onClick={() => selectItemId(item.def.id)}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold transition cursor-pointer ${
+                            selected
+                              ? 'border-cyan-300 bg-cyan-400/20 text-white shadow-[0_0_12px_rgba(34,211,238,0.45)]'
+                              : isOwned
+                                ? 'border-white/15 bg-slate-950/60 text-slate-300 hover:border-cyan-400/40 hover:text-white'
+                                : 'border-white/10 bg-slate-950/40 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {!isOwned && <Lock className="h-2.5 w-2.5 opacity-75" />}
+                          <span>{shortLabel}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
-              <button
-                onClick={() => stepPreviewShip(1)}
-                aria-label="Next Ship"
-                className="min-h-[44px] min-w-[42px] px-2.5 rounded-xl bg-slate-900/90 border border-white/15 text-slate-200 hover:bg-white/10 active:scale-95 transition cursor-pointer flex items-center justify-center shrink-0"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
+              {/* Right Details Column (Name, Gold Lv., 3 Cyan Stat Bars, Equip Toggle) */}
+              <div className="md:col-span-7 flex flex-col gap-3">
+                <div>
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-cyan-300/90">
+                    <Shield className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
+                    <span className="truncate">{itemSubTag}</span>
+                  </div>
+                  <h2 className="mt-0.5 font-display text-xl sm:text-2xl font-extrabold tracking-wide text-white truncate">
+                    {itemTitle}
+                  </h2>
+                  <div className="mt-1">{levelBadge}</div>
+                </div>
 
-              <button
-                onClick={() => setShowSpecSheet((prev) => !prev)}
-                aria-label="Toggle Ship Spec Sheet"
-                className={`min-h-[44px] shrink-0 rounded-xl px-2.5 text-xs font-bold transition cursor-pointer flex items-center gap-1 border ${
-                  showSpecSheet
-                    ? 'bg-fuchsia-500/25 border-fuchsia-400/60 text-fuchsia-200'
-                    : 'bg-slate-900/90 border-white/15 text-slate-200 hover:bg-white/10'
-                }`}
-              >
-                <FileText className="h-3.5 w-3.5" />
-                <span className="hidden xs:inline">Specs</span>
-                {showSpecSheet ? (
-                  <ChevronUp className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" />
+                <div className="h-px w-full bg-gradient-to-r from-cyan-400/35 via-cyan-300/10 to-transparent" />
+
+                {/* 3 Glowing Cyan Stat Progress Bars */}
+                <div className="space-y-2.5">
+                  {statBars.map((bar) => (
+                    <div
+                      key={bar.label}
+                      className="grid grid-cols-12 items-center gap-2.5"
+                    >
+                      <span className="col-span-4 sm:col-span-3 text-xs sm:text-sm font-medium text-slate-200 truncate">
+                        {bar.label}
+                      </span>
+                      <div className="col-span-6 sm:col-span-7 relative h-3 overflow-hidden rounded-full border border-cyan-400/25 bg-slate-950/80">
+                        {bar.nextPct !== undefined && bar.nextPct > bar.pct && (
+                          <div
+                            className="absolute inset-y-0 left-0 rounded-full bg-amber-300/45 transition-all duration-300"
+                            style={{ width: `${bar.nextPct}%` }}
+                          />
+                        )}
+                        <div
+                          className="relative h-full rounded-full bg-gradient-to-r from-sky-500 via-cyan-400 to-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.65)] transition-all duration-300"
+                          style={{ width: `${bar.pct}%` }}
+                        />
+                      </div>
+                      <span className="col-span-2 text-right font-mono text-[11px] font-bold text-cyan-200 tabular-nums whitespace-nowrap">
+                        {bar.valueText}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <p className="text-xs leading-relaxed text-slate-300/90">
+                  {activeItem.kind === 'ship_engine'
+                    ? activeItem.def.tradeOffText
+                    : activeItem.def.description}
+                </p>
+
+                {equipToggleButton && (
+                  <div className="pt-0.5 flex flex-wrap items-center gap-2">
+                    {equipToggleButton}
+                  </div>
                 )}
-              </button>
+              </div>
+            </div>
+          </div>
 
-              {shipOwned ? (
-                <button
-                  onClick={() => onSelectShip(currentShipDef.id)}
-                  className={`min-h-[44px] shrink-0 rounded-xl px-3 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
-                    shipEquipped
-                      ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40'
-                      : 'bg-cyan-400 text-slate-950'
-                  }`}
-                >
-                  {shipEquipped ? 'Deployed' : 'Deploy'}
-                </button>
-              ) : (
-                <button
-                  onClick={() => onUnlockShip(currentShipDef.id)}
-                  disabled={!canAffordShip}
-                  title={currentShipDef.unlockRequirementText}
-                  className={`min-h-[44px] shrink-0 rounded-xl px-2.5 text-xs font-bold transition whitespace-nowrap ${
-                    canAffordShip
-                      ? 'bg-amber-400 text-slate-950 cursor-pointer'
-                      : 'bg-slate-900 text-slate-500 ring-1 ring-white/10 cursor-not-allowed'
-                  }`}
-                >
-                  {!shipMissionUnlocked
-                    ? 'Mission Locked'
-                    : `${currentShipDef.costCredits} CR${
-                        currentShipDef.costMaterials > 0
-                          ? ` + ${currentShipDef.costMaterials} AL`
-                          : ''
-                      }`}
-                </button>
+          {/* Right Action Block (Cost Pill + Golden Chamfered Upgrade >> CTA) */}
+          <div className="lg:col-span-3 rounded-2xl border border-cyan-400/25 bg-[#04182b]/72 backdrop-blur-xl shadow-[0_18px_50px_rgba(2,12,28,0.78)] p-4 sm:p-5 flex flex-col justify-between gap-4">
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Workshop Bay</span>
+              </div>
+              <p className="text-xs leading-relaxed text-slate-300">
+                {nextHintText}
+              </p>
+              {costCredit > 0 && !canAffordCost && activeItem.kind === 'upgrade' && (
+                <div className="rounded-lg border border-rose-400/30 bg-rose-950/40 px-2.5 py-1.5 text-[11px] text-rose-200">
+                  Insufficient{' '}
+                  {save.salvageCredits < costCredit
+                    ? 'Credits'
+                    : 'Abyssal Alloy'}
+                </div>
               )}
             </div>
 
-            {/* 12-Tier Interactive Progression Strip */}
-            <div className="grid grid-cols-12 gap-1">
-              {SHIP_CATALOG.map((ship, idx) => {
-                const isPreview = previewShipId === ship.id;
-                const isEquipped = save.selectedShip === ship.id;
-                const isOwned = save.ownedShips.includes(ship.id);
-                return (
-                  <button
-                    key={ship.id}
-                    onClick={() => setPreviewShipId(ship.id)}
-                    title={`Tier ${idx + 1}: ${ship.name}`}
-                    className={`h-5 rounded-md font-mono text-[9px] font-bold transition cursor-pointer flex items-center justify-center border ${
-                      isPreview
-                        ? 'bg-cyan-400 text-slate-950 border-white shadow-[0_0_8px_rgba(34,211,238,0.55)]'
-                        : isEquipped
-                          ? 'bg-emerald-500/35 text-emerald-200 border-emerald-400/60'
-                          : isOwned
-                            ? 'bg-slate-800 text-cyan-200 border-cyan-500/30'
-                            : 'bg-slate-900/80 text-slate-500 border-white/10'
-                    }`}
-                  >
-                    {idx + 1}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Expandable Full Ship Spec Sheet */}
-            {showSpecSheet && (
-              <div className="max-h-[28dvh] overflow-y-auto rounded-2xl bg-slate-900/90 border border-white/10 p-2.5 space-y-2 text-[11px] leading-relaxed">
-                <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
-                  <span
-                    className="font-bold"
-                    style={{ color: currentShipDef.accentColor }}
-                  >
-                    {currentShipDef.rarity} · {currentShipDef.roleTitle}
+            <div className="flex flex-col items-center gap-2.5">
+              {/* Cost Pill */}
+              <div className="inline-flex min-h-[34px] items-center justify-center gap-2.5 rounded-full border border-white/15 bg-slate-950/85 px-4 py-1.5 shadow-inner tabular-nums">
+                {costStatusText ? (
+                  <span className="font-mono text-xs font-bold text-cyan-200">
+                    {costStatusText}
                   </span>
-                  <span className="font-mono text-emerald-300 font-bold">
-                    Fleet Power Index: {currentShipDef.fleetPowerIndex}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 text-[9px] font-mono bg-slate-950/75 rounded-xl p-1.5 border border-white/10">
-                  <div>
-                    <span className="text-slate-400">ACCEL </span>
-                    <span className="text-cyan-300 font-bold">
-                      {Math.round(currentShipDef.accelerationMult * 100)}%
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400">TURN </span>
-                    <span className="text-sky-300 font-bold">
-                      {Math.round(currentShipDef.turnRateMult * 100)}%
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400">FIRE </span>
-                    <span className="text-amber-300 font-bold">
-                      {Math.round(currentShipDef.fireRateMult * 100)}%
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400">TORP CD </span>
-                    <span className="text-fuchsia-300 font-bold">
-                      {Math.round(currentShipDef.torpedoCooldownMult * 100)}%
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400">SONAR </span>
-                    <span className="text-teal-300 font-bold">
-                      +{currentShipDef.sonarDurationBonus}s
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400">SLOTS </span>
-                    <span className="text-emerald-300 font-bold">
-                      {currentShipDef.moduleCapacity}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div className="rounded-xl bg-slate-950/65 p-2 border border-fuchsia-400/20">
-                    <div className="font-semibold text-fuchsia-300 flex items-center justify-between gap-1">
-                      <span className="truncate">
-                        Active: {currentShipDef.activeAbility.name}
+                ) : (
+                  <>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-amber-300 to-amber-500 text-slate-950 shadow-[0_0_8px_rgba(245,158,11,0.55)]">
+                        <Coins className="h-3 w-3" />
                       </span>
-                      <span className="font-mono text-[10px] text-slate-400 shrink-0 tabular-nums">
-                        {currentShipDef.activeAbility.cooldownSeconds}s CD
+                      <span
+                        className={`font-mono text-sm font-bold ${
+                          save.salvageCredits >= costCredit
+                            ? 'text-white'
+                            : 'text-rose-300'
+                        }`}
+                      >
+                        {costCredit.toLocaleString()}
                       </span>
-                    </div>
-                    <p className="mt-0.5 text-[10px] text-slate-300">
-                      {currentShipDef.activeAbility.description}
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/65 p-2 border border-cyan-400/20">
-                    <div className="font-semibold text-cyan-300 truncate">
-                      Passive: {currentShipDef.passiveAbility.name}
-                    </div>
-                    <p className="mt-0.5 text-[10px] text-slate-300">
-                      {currentShipDef.passiveAbility.description}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10px] text-slate-300">
-                  <div>
-                    <span className="text-slate-400">Primary Mounts:</span>{' '}
-                    {currentShipDef.primaryWeaponLabel}
-                  </div>
-                  <div>
-                    <span className="text-slate-400">Torpedo Mounts:</span>{' '}
-                    {currentShipDef.secondaryWeaponLabel}
-                  </div>
-                  <div>
-                    <span className="text-slate-400">Boost Propulsion:</span>{' '}
-                    {currentShipDef.boostSignatureLabel}
-                  </div>
-                  <div>
-                    <span className="text-slate-400">Evade Maneuver:</span>{' '}
-                    {currentShipDef.evadeSignatureLabel}
-                  </div>
-                </div>
-
-                <div className="text-[10px] text-amber-200/90">
-                  {currentShipDef.tradeOffText}
-                </div>
-                {!shipOwned && (
-                  <div className="text-[10px] font-semibold text-cyan-300">
-                    Requisition Gate: {currentShipDef.unlockRequirementText}
-                  </div>
-                )}
-                <p className="text-[10px] text-slate-400 italic">
-                  {currentShipDef.loreText}
-                </p>
-              </div>
-            )}
-
-            {/* Compact 6-Stat Mini Bar */}
-            <div className="grid grid-cols-6 gap-1.5 pt-0.5">
-              {statRows.map((row) => {
-                const delta = +(row.next - row.curr).toFixed(1);
-                return (
-                  <div key={row.label} className="min-w-0">
-                    <div className="flex items-baseline justify-between text-[10px]">
-                      <span className="text-slate-400 truncate">
-                        {row.label}
-                      </span>
-                    </div>
-                    <div className="font-mono text-[11px] font-bold text-white tabular-nums truncate">
-                      {row.next}
-                      {row.unit}
-                      {delta !== 0 && (
+                    </span>
+                    {costMaterial > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <Gem className="h-3.5 w-3.5 text-cyan-300" />
                         <span
-                          className={`ml-0.5 text-[9px] ${
-                            delta > 0 ? 'text-emerald-400' : 'text-rose-400'
+                          className={`font-mono text-sm font-bold ${
+                            save.abyssalMaterials >= costMaterial
+                              ? 'text-cyan-200'
+                              : 'text-rose-300'
                           }`}
                         >
-                          {delta > 0 ? `+${delta}` : delta}
+                          {costMaterial}
                         </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 h-1 w-full rounded-full bg-slate-800 overflow-hidden">
-                      <div
-                        className={`h-full ${row.color} transition-all duration-200`}
-                        style={{
-                          width: `${Math.min(100, (row.next / row.max) * 100)}%`,
-                        }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* 4 Category Tabs */}
-            <div className="grid grid-cols-4 gap-1 rounded-2xl bg-slate-900/90 p-1 ring-1 ring-white/10">
-              {(
-                [
-                  { id: 'weapons', label: 'Weapons', icon: Crosshair },
-                  { id: 'modules', label: 'Modules', icon: Sliders },
-                  { id: 'defence', label: 'Defence', icon: Shield },
-                  { id: 'cosmetics', label: 'Paint', icon: Palette },
-                ] as const
-              ).map((tab) => {
-                const Icon = tab.icon;
-                const active = category === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    onClick={() => setCategory(tab.id)}
-                    className={`min-h-[40px] flex items-center justify-center gap-1 rounded-xl px-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                      active
-                        ? 'bg-cyan-400 text-slate-950 font-bold'
-                        : 'text-slate-300'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Scrollable Item Grid */}
-          <div className="flex-1 overflow-y-auto px-3 py-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2 content-start">
-            {category === 'weapons' &&
-              WEAPON_CATALOG.map((w) => {
-                const isSelected = selectedWeaponId === w.id;
-                const isEquipped =
-                  save.equippedPrimaryWeapon === w.id ||
-                  save.equippedSecondaryWeapon === w.id;
-                const isOwned = save.ownedWeapons.includes(w.id);
-
-                return (
-                  <button
-                    key={w.id}
-                    onClick={() => setSelectedWeaponId(w.id)}
-                    className={`min-h-[56px] rounded-2xl p-3 text-left flex items-center justify-between gap-2 transition cursor-pointer border ${
-                      isSelected
-                        ? 'border-cyan-400 bg-cyan-500/15 text-white'
-                        : 'border-white/10 bg-slate-900/65 text-slate-300'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-white truncate">
-                        {w.name}
-                      </div>
-                      <div className="text-[11px] text-slate-400 truncate">
-                        {w.slot === 'primary' ? 'Primary' : 'Torpedo'} ·{' '}
-                        {w.statSummary}
-                      </div>
-                    </div>
-                    <div className="shrink-0 font-mono text-[11px] font-bold tabular-nums">
-                      {isEquipped ? (
-                        <span className="text-emerald-300">ON</span>
-                      ) : isOwned ? (
-                        <span className="text-cyan-300">OWNED</span>
-                      ) : (
-                        <span className="text-amber-300">{w.costCredits} CR</span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-
-            {category === 'modules' &&
-              tacticalModules.map((upg) => {
-                const isSelected = selectedModuleId === upg.id;
-                const isEquipped = save.activeUpgrades.includes(upg.id);
-                const isOwned = save.ownedUpgrades.includes(upg.id);
-                const tier = save.upgradeTiers[upg.id] || 1;
-
-                return (
-                  <button
-                    key={upg.id}
-                    onClick={() => setSelectedModuleId(upg.id)}
-                    className={`min-h-[56px] rounded-2xl p-3 text-left flex items-center justify-between gap-2 transition cursor-pointer border ${
-                      isSelected
-                        ? 'border-cyan-400 bg-cyan-500/15 text-white'
-                        : 'border-white/10 bg-slate-900/65 text-slate-300'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-white truncate">
-                        {upg.name}
-                      </div>
-                      <div className="text-[11px] text-slate-400 truncate">
-                        {upg.statSummary}
-                      </div>
-                    </div>
-                    <div className="shrink-0 font-mono text-[11px] font-bold tabular-nums">
-                      {isEquipped ? (
-                        <span className="text-emerald-300">T{tier} ON</span>
-                      ) : isOwned ? (
-                        <span className="text-cyan-300">T{tier}</span>
-                      ) : (
-                        <span className="text-amber-300">{upg.cost} CR</span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-
-            {category === 'defence' &&
-              defenceModules.map((upg) => {
-                const isSelected = selectedDefenceId === upg.id;
-                const isEquipped = save.activeUpgrades.includes(upg.id);
-                const isOwned = save.ownedUpgrades.includes(upg.id);
-                const tier = save.upgradeTiers[upg.id] || 1;
-
-                return (
-                  <button
-                    key={upg.id}
-                    onClick={() => setSelectedDefenceId(upg.id)}
-                    className={`min-h-[56px] rounded-2xl p-3 text-left flex items-center justify-between gap-2 transition cursor-pointer border ${
-                      isSelected
-                        ? 'border-cyan-400 bg-cyan-500/15 text-white'
-                        : 'border-white/10 bg-slate-900/65 text-slate-300'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-white truncate">
-                        {upg.name}
-                      </div>
-                      <div className="text-[11px] text-slate-400 truncate">
-                        {upg.statSummary}
-                      </div>
-                    </div>
-                    <div className="shrink-0 font-mono text-[11px] font-bold tabular-nums">
-                      {isEquipped ? (
-                        <span className="text-emerald-300">T{tier} ON</span>
-                      ) : isOwned ? (
-                        <span className="text-cyan-300">T{tier}</span>
-                      ) : (
-                        <span className="text-amber-300">{upg.cost} CR</span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-
-            {category === 'cosmetics' &&
-              COSMETIC_CATALOG.map((cos) => {
-                const isSelected = previewCosmeticId === cos.id;
-                const isEquipped = save.equippedCosmetic === cos.id;
-                const isOwned = save.ownedCosmetics.includes(cos.id);
-
-                return (
-                  <button
-                    key={cos.id}
-                    onClick={() => setPreviewCosmeticId(cos.id)}
-                    className={`min-h-[56px] rounded-2xl p-3 text-left flex items-center justify-between gap-2 transition cursor-pointer border ${
-                      isSelected
-                        ? 'border-cyan-400 bg-cyan-500/15 text-white'
-                        : 'border-white/10 bg-slate-900/65 text-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="h-5 w-5 rounded-full border border-white/30 shrink-0"
-                        style={{ backgroundColor: cos.accentHex }}
-                      />
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-white truncate">
-                          {cos.name}
-                        </div>
-                        <div className="text-[11px] text-slate-400 truncate">
-                          {cos.shortTag}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="shrink-0 font-mono text-[11px] font-bold tabular-nums">
-                      {isEquipped ? (
-                        <span className="text-emerald-300">ON</span>
-                      ) : isOwned ? (
-                        <span className="text-cyan-300">OWNED</span>
-                      ) : (
-                        <span className="text-amber-300">
-                          {cos.costCredits} CR
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-          </div>
-
-          {/* Sticky Bottom Inspector + Action CTA Bar */}
-          <div className="shrink-0 border-t border-white/10 bg-slate-950/95 px-3 pt-2.5 pb-3 pb-safe space-y-2">
-            {category === 'weapons' && (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-semibold text-cyan-400 truncate">
-                      {activeWeaponDetail.name} · {activeWeaponDetail.damage} DMG
-                      · {activeWeaponDetail.cooldownSeconds}s CD
-                    </div>
-                    <div className="text-[11px] text-slate-300 truncate">
-                      {activeWeaponDetail.description}
-                    </div>
-                  </div>
-                </div>
-                {save.ownedWeapons.includes(activeWeaponDetail.id) ? (
-                  <button
-                    onClick={() =>
-                      activeWeaponDetail.slot === 'primary'
-                        ? onSelectPrimaryWeapon(
-                            activeWeaponDetail.id as PrimaryWeaponId,
-                          )
-                        : onSelectSecondaryWeapon(
-                            activeWeaponDetail.id as SecondaryWeaponId,
-                          )
-                    }
-                    className={`min-h-[48px] w-full rounded-2xl text-xs sm:text-sm font-bold transition cursor-pointer ${
-                      save.equippedPrimaryWeapon === activeWeaponDetail.id ||
-                      save.equippedSecondaryWeapon === activeWeaponDetail.id
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/50'
-                        : 'bg-cyan-400 text-slate-950 active:scale-[0.99]'
-                    }`}
-                  >
-                    {save.equippedPrimaryWeapon === activeWeaponDetail.id ||
-                    save.equippedSecondaryWeapon === activeWeaponDetail.id
-                      ? 'Equipped in Active Bay'
-                      : `Equip ${activeWeaponDetail.name}`}
-                  </button>
-                ) : (
-                  <button
-                    onClick={onOpenMarket}
-                    className="min-h-[48px] w-full rounded-2xl bg-amber-400 text-xs sm:text-sm font-bold text-slate-950 active:scale-[0.99] transition cursor-pointer"
-                  >
-                    Unlock in Market ({activeWeaponDetail.costCredits} CR)
-                  </button>
-                )}
-              </>
-            )}
-
-            {(category === 'modules' || category === 'defence') &&
-              (() => {
-                const owned = save.ownedUpgrades.includes(activeModuleDetail.id);
-                const equipped = save.activeUpgrades.includes(
-                  activeModuleDetail.id,
-                );
-                const tier = save.upgradeTiers[activeModuleDetail.id] || 1;
-                const upgradeCostCr = Math.round(
-                  activeModuleDetail.cost * 0.65 * tier,
-                );
-                const upgradeCostMat = tier;
-                const canTune =
-                  owned &&
-                  tier < 3 &&
-                  save.salvageCredits >= upgradeCostCr &&
-                  save.abyssalMaterials >= upgradeCostMat;
-
-                return (
-                  <>
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-semibold text-cyan-400 truncate">
-                          {activeModuleDetail.name} · Tier {owned ? tier : 1}/3 ·
-                          Slots {save.activeUpgrades.length}/{maxModuleSlots}
-                        </div>
-                        <div className="text-[11px] text-slate-300 truncate">
-                          {activeModuleDetail.description}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex gap-2">
-                      {owned ? (
-                        <>
-                          <button
-                            onClick={() =>
-                              onToggleUpgrade(activeModuleDetail.id)
-                            }
-                            className={`min-h-[48px] flex-1 rounded-2xl px-3 text-xs font-bold transition cursor-pointer ${
-                              equipped
-                                ? 'bg-slate-800 text-slate-200 border border-white/15'
-                                : save.activeUpgrades.length >= maxModuleSlots
-                                  ? 'bg-slate-900 text-slate-500 cursor-not-allowed'
-                                  : 'bg-cyan-400 text-slate-950'
-                            }`}
-                          >
-                            {equipped
-                              ? 'Unequip'
-                              : save.activeUpgrades.length >= maxModuleSlots
-                                ? `Full (${maxModuleSlots})`
-                                : 'Equip Module'}
-                          </button>
-
-                          {tier < 3 && (
-                            <button
-                              onClick={() =>
-                                onUpgradeTier(activeModuleDetail.id)
-                              }
-                              disabled={!canTune}
-                              className={`min-h-[48px] flex-1 rounded-2xl px-3 text-xs font-bold transition ${
-                                canTune
-                                  ? 'bg-fuchsia-400 text-slate-950 cursor-pointer'
-                                  : 'bg-slate-900 text-slate-500 border border-white/10 cursor-not-allowed'
-                              }`}
-                            >
-                              T{tier + 1} ({upgradeCostCr} CR + {upgradeCostMat}M)
-                            </button>
-                          )}
-                        </>
-                      ) : (
-                        <button
-                          onClick={onOpenMarket}
-                          className="min-h-[48px] w-full rounded-2xl bg-amber-400 text-xs sm:text-sm font-bold text-slate-950 cursor-pointer"
-                        >
-                          Unlock in Market ({activeModuleDetail.cost} CR)
-                        </button>
-                      )}
-                    </div>
+                      </span>
+                    )}
                   </>
-                );
-              })()}
-
-            {category === 'cosmetics' && (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-semibold text-fuchsia-400 truncate">
-                      {activeCosmeticDetail.name} · {activeCosmeticDetail.shortTag}
-                    </div>
-                    <div className="text-[11px] text-slate-300 truncate">
-                      {activeCosmeticDetail.description}
-                    </div>
-                  </div>
-                </div>
-                {save.ownedCosmetics.includes(activeCosmeticDetail.id) ? (
-                  <button
-                    onClick={() => onSelectCosmetic(activeCosmeticDetail.id)}
-                    className={`min-h-[48px] w-full rounded-2xl text-xs sm:text-sm font-bold transition cursor-pointer ${
-                      save.equippedCosmetic === activeCosmeticDetail.id
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/50'
-                        : 'bg-cyan-400 text-slate-950'
-                    }`}
-                  >
-                    {save.equippedCosmetic === activeCosmeticDetail.id
-                      ? 'Active Hull Livery'
-                      : `Apply ${activeCosmeticDetail.name}`}
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => onUnlockCosmetic(activeCosmeticDetail.id)}
-                    disabled={
-                      save.salvageCredits < activeCosmeticDetail.costCredits
-                    }
-                    className={`min-h-[48px] w-full rounded-2xl text-xs sm:text-sm font-bold transition ${
-                      save.salvageCredits >= activeCosmeticDetail.costCredits
-                        ? 'bg-amber-400 text-slate-950 cursor-pointer'
-                        : 'bg-slate-900 text-slate-500 cursor-not-allowed'
-                    }`}
-                  >
-                    Unlock Livery ({activeCosmeticDetail.costCredits} CR)
-                  </button>
                 )}
-              </>
-            )}
+              </div>
+
+              {/* Glowing Golden Chamfered Upgrade >> CTA */}
+              <div
+                style={{ clipPath: CHAMFER_CTA_CLIP }}
+                className={`w-full p-[2px] transition ${
+                  ctaDisabled
+                    ? 'bg-slate-700/60 opacity-60'
+                    : ctaTone === 'cyan'
+                      ? 'bg-gradient-to-r from-cyan-300 via-sky-200 to-cyan-300 shadow-[0_0_24px_rgba(34,211,238,0.55)]'
+                      : 'bg-gradient-to-r from-amber-200 via-yellow-200 to-amber-300 shadow-[0_0_28px_rgba(245,158,11,0.68)]'
+                }`}
+              >
+                <button
+                  onClick={handlePrimaryCta}
+                  disabled={ctaDisabled}
+                  style={{ clipPath: CHAMFER_CTA_CLIP }}
+                  className={`group flex min-h-[48px] w-full items-center justify-center gap-1.5 px-5 py-2.5 font-display text-base font-extrabold tracking-wide text-white transition ${
+                    ctaDisabled
+                      ? 'bg-slate-900 text-slate-400 cursor-not-allowed'
+                      : ctaTone === 'cyan'
+                        ? 'bg-gradient-to-r from-[#07347a] via-[#0c66c8] to-[#0891b2] hover:brightness-110 active:scale-95 cursor-pointer'
+                        : 'bg-gradient-to-r from-amber-600 via-amber-500 to-yellow-400 hover:brightness-110 active:scale-95 cursor-pointer'
+                  }`}
+                >
+                  <span className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)]">
+                    {ctaLabel}
+                  </span>
+                  {!ctaDisabled && (
+                    <ChevronsRight className="h-5 w-5 text-white transition-transform group-hover:translate-x-1" />
+                  )}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>

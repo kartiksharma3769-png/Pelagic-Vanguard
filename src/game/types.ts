@@ -3,6 +3,7 @@ export type GameStateMode =
   | 'campaign_map'
   | 'briefing'
   | 'hangar'
+  | 'upgrades'
   | 'market'
   | 'rewards'
   | 'profile'
@@ -461,6 +462,7 @@ export interface LifetimeStats {
 
 export interface PlayerSaveData {
   schemaVersion: number;
+  pilotId: string;
   callsign: string;
   pilotLevel: number;
   pilotXp: number;

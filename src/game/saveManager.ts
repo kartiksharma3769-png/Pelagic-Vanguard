@@ -125,6 +125,7 @@ export function createDefaultSaveData(): PlayerSaveData {
 
   return {
     schemaVersion: 1,
+    pilotId: 'PV-' + crypto.getRandomValues(new Uint32Array(1))[0].toString(16).toUpperCase().padStart(8, '0'),
     callsign: 'VANGUARD-01',
     pilotLevel: 1,
     pilotXp: 0,
@@ -199,6 +200,8 @@ function normalizeAndMigrateSave(raw: Partial<PlayerSaveData>): PlayerSaveData {
     ...base,
     ...raw,
     schemaVersion: 2,
+    pilotId: typeof raw.pilotId === 'string' && /^PV-[0-9A-F]{8}$/.test(raw.pilotId)
+      ? raw.pilotId : base.pilotId,
     selectedShip: migratedSelected,
     ownedShips: migratedOwned,
     upgradeTiers: {
@@ -252,8 +255,10 @@ export function loadPlayerSave(): {
     if (primaryStr) {
       const parsed = JSON.parse(primaryStr);
       if (parsed && typeof parsed === 'object') {
+        const data = normalizeAndMigrateSave(parsed);
+        if (data.pilotId !== parsed.pilotId) savePlayerData(data);
         return {
-          data: normalizeAndMigrateSave(parsed),
+          data,
           recoveredFromBackup: false,
         };
       }

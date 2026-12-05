@@ -671,6 +671,7 @@ export function createVanguardShip(mats: MaterialBank): {
   thrusterRight: THREE.Mesh;
   turbineRing: THREE.Mesh;
   shieldSphere: THREE.Mesh;
+  createDockedModel: (shipId: ShipClassId, equipped: boolean) => THREE.Group;
   setAppearance: (
     shipId: ShipClassId,
     trimHex: number,
@@ -687,6 +688,7 @@ export function createVanguardShip(mats: MaterialBank): {
     turnSteer?: number,
     damageRatio?: number,
     isRolling?: boolean,
+    isDockedIdle?: boolean,
   ) => void;
 } {
   const group = new THREE.Group();
@@ -1513,6 +1515,36 @@ export function createVanguardShip(mats: MaterialBank): {
     }
   }
 
+  // Parked ships share the flight geometry and materials. Leave exhaust trails
+  // and firing effects on the flight model, keeping the actual nozzle hardware.
+  const flightEffects = new Set<THREE.Object3D>(muzzleFlashGroups);
+  for (const jet of thrusterAssemblies) {
+    for (const effect of [
+      jet.innerCore, jet.midFlame, jet.outerPlume, jet.vortexSpiralMesh,
+      ...jet.crossPlanes, ...jet.shockRings, ...jet.emberStreaks.map(e => e.mesh),
+    ]) flightEffects.add(effect);
+  }
+
+  function createDockedModel(shipId: ShipClassId, equipped: boolean) {
+    const build = shipBuilds.find(b => b.id === shipId)!;
+    const docked = new THREE.Group();
+    function copyParts(source: THREE.Object3D, target: THREE.Object3D) {
+      for (const part of source.children) {
+        if (!part.visible || flightEffects.has(part)) continue;
+        const copy = part.clone(false);
+        target.add(copy);
+        copyParts(part, copy);
+      }
+    }
+    copyParts(build.root, docked);
+    if (equipped) {
+      for (const fittings of [primaryWeaponsRoot, secondaryOrdnanceRoot, instrumentsRoot]) {
+        copyParts(fittings, docked);
+      }
+    }
+    return docked;
+  }
+
   function setAbilityVisualState(active: boolean) {
     activeAbilityVisual = active;
   }
@@ -1547,6 +1579,7 @@ export function createVanguardShip(mats: MaterialBank): {
     turnSteer = 0,
     damageRatio = 0,
     isRolling = false,
+    isDockedIdle = false,
   ) {
     smoothThrottle = THREE.MathUtils.damp(
       smoothThrottle,
@@ -1652,7 +1685,28 @@ export function createVanguardShip(mats: MaterialBank): {
       }
 
       const fhMat = asm.flameHolderMesh.material as THREE.MeshStandardMaterial;
-      fhMat.emissiveIntensity = (0.78 + boostFactor * 2.8) * localFlicker;
+      fhMat.emissiveIntensity = isDockedIdle
+        ? 0.95 + Math.sin(elapsed * 2.4 + phase) * 0.25
+        : (0.78 + boostFactor * 2.8) * localFlicker;
+
+      const showPlume = !isDockedIdle;
+      asm.exhaustDiscMesh.visible = showPlume;
+      asm.innerCore.visible = showPlume;
+      asm.midFlame.visible = showPlume;
+      asm.outerPlume.visible = showPlume;
+      asm.vortexSpiralMesh.visible = showPlume;
+      for (let c = 0; c < asm.crossPlanes.length; c++) {
+        asm.crossPlanes[c].visible = showPlume;
+      }
+      for (let r = 0; r < asm.shockRings.length; r++) {
+        asm.shockRings[r].visible = showPlume;
+      }
+      for (let e = 0; e < asm.emberStreaks.length; e++) {
+        asm.emberStreaks[e].mesh.visible = showPlume;
+      }
+      if (!showPlume) {
+        return;
+      }
 
       asm.innerCore.scale.set(
         radialBoost,
@@ -1765,6 +1819,7 @@ export function createVanguardShip(mats: MaterialBank): {
     thrusterRight,
     turbineRing,
     shieldSphere,
+    createDockedModel,
     setAppearance,
     setAbilityVisualState,
     triggerWeaponFire,
