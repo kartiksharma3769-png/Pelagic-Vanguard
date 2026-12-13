@@ -13,6 +13,8 @@ import {
   Gem,
   Home,
   Lock,
+  Maximize2,
+  Minimize2,
   Pause,
   Plus,
   RotateCw,
@@ -175,6 +177,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
     () => typeof window === 'undefined' || window.matchMedia('(orientation: landscape)').matches,
   );
   const [showLandscapePrompt, setShowLandscapePrompt] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenMessage, setFullscreenMessage] = useState('');
   const [objectivesSection, setObjectivesSection] = useState<'daily' | 'milestones'>('daily');
   const [localMissionId, setLocalMissionId] = useState<string>(selectedMissionId);
   const [hangarPreviewShipId, setHangarPreviewShipId] = useState<ShipClassId>(
@@ -194,6 +198,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
     syncOrientation();
     orientationQuery.addEventListener('change', syncOrientation);
     return () => orientationQuery.removeEventListener('change', syncOrientation);
+  }, []);
+
+  useEffect(() => {
+    const syncFullscreen = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    syncFullscreen();
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
   }, []);
 
   const hullPct = Math.max(
@@ -325,11 +336,63 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
     }
   };
 
+  const enterLandscapeFullscreen = () => {
+    setFullscreenMessage('');
+    const root = document.documentElement;
+
+    if (!document.fullscreenElement) {
+      if (typeof root.requestFullscreen !== 'function') {
+        setFullscreenMessage('Fullscreen is unavailable here. Rotate your device manually.');
+        return;
+      }
+
+      void root
+        .requestFullscreen({ navigationUI: 'hide' })
+        .then(() => {
+          const orientation = window.screen.orientation as ScreenOrientation & {
+            lock?: (orientation: string) => Promise<void>;
+          };
+          if (typeof orientation?.lock !== 'function') {
+            setFullscreenMessage('Fullscreen is active. Rotate your device manually if needed.');
+            return;
+          }
+          return orientation.lock('landscape').catch(() => {
+            setFullscreenMessage('Fullscreen is active. Rotate your device manually if needed.');
+          });
+        })
+        .catch(() => {
+          setFullscreenMessage('Fullscreen is unavailable here. Rotate your device manually.');
+        });
+      return;
+    }
+
+    const orientation = window.screen.orientation as ScreenOrientation & {
+      lock?: (orientation: string) => Promise<void>;
+    };
+    if (typeof orientation?.lock === 'function') {
+      void orientation.lock('landscape').catch(() => {
+        setFullscreenMessage('Rotate your device manually if it stays in portrait.');
+      });
+    }
+  };
+
+  const handleToggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      enterLandscapeFullscreen();
+      return;
+    }
+
+    void document.exitFullscreen().then(() => {
+      window.screen.orientation?.unlock?.();
+    });
+  };
+
   const requestMissionStart = (missionId: string) => {
     if (!isLandscapeViewport) {
       setShowLandscapePrompt(true);
       return;
     }
+    enterLandscapeFullscreen();
     onStartMission(missionId);
   };
 
@@ -338,11 +401,12 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       setShowLandscapePrompt(true);
       return;
     }
+    enterLandscapeFullscreen();
     const targetMission =
       MISSION_CATALOG.find((m) => m.id === missionId) || activeMission;
     closeModal();
     if (save.settings.reducedMotion) {
-      requestMissionStart(missionId);
+      onStartMission(missionId);
       return;
     }
     window.dispatchEvent(
@@ -353,7 +417,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
     setLaunchingMission(targetMission);
     window.setTimeout(() => {
       setLaunchingMission(null);
-      requestMissionStart(missionId);
+      onStartMission(missionId);
     }, 340);
   };
 
@@ -402,8 +466,20 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               Turn your device sideways
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-slate-300">
-              The combat cockpit is designed for a wide screen. Rotate to landscape, then launch your mission.
+              The combat cockpit is designed for a wide screen. Enter fullscreen to try locking landscape, or rotate your device manually.
             </p>
+            {fullscreenMessage && (
+              <p role="status" className="mt-3 text-xs leading-relaxed text-amber-200">
+                {fullscreenMessage}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={enterLandscapeFullscreen}
+              className="mt-5 min-h-12 w-full rounded-xl bg-cyan-400 px-5 py-3 font-display text-sm font-bold text-slate-950 transition hover:bg-cyan-300 active:scale-[0.98]"
+            >
+              Enter Fullscreen &amp; Rotate
+            </button>
             <button
               type="button"
               onClick={() => setShowLandscapePrompt(false)}
@@ -760,6 +836,22 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   <Camera className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
                   <span className="hidden md:inline">
                     {cameraMode === 'chase' ? 'Chase' : 'Cockpit'}
+                  </span>
+                </button>
+
+                <button
+                  onClick={handleToggleFullscreen}
+                  aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                  title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                  className="pointer-events-auto min-h-[40px] min-w-[40px] flex items-center justify-center gap-1 rounded-full bg-slate-900/80 ring-1 ring-white/15 px-2.5 text-[11px] font-semibold text-slate-200 transition active:scale-95 cursor-pointer"
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {isFullscreen ? 'Exit' : 'Fullscreen'}
                   </span>
                 </button>
 
