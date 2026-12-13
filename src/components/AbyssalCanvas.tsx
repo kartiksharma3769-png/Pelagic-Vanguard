@@ -248,12 +248,6 @@ export const AbyssalCanvas: React.FC<AbyssalCanvasProps> = ({
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
-    if (isSoftwareGl) {
-      container.dataset.webglUnavailable = 'true';
-      container.style.display = 'none';
-      return;
-    }
-
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
