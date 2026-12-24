@@ -918,6 +918,23 @@ export const SHIP_CATALOG: ShipDefinition[] = [
   },
 ];
 
+export function getShipImageSrc(ship: ShipDefinition): string {
+  if (ship.id === 'vanguard_interceptor') return '/assets/lobby/ships/vanguard.png';
+  if (ship.id === 'leviathan_assault') return '/assets/lobby/ships/maelstrom.png';
+  if (ship.id === 'echo_tactical') return '/assets/lobby/ships/spectre.png';
+  if (ship.id === 'aegis_guardian') return '/assets/lobby/ships/bastion.png';
+  switch (ship.classLabel) {
+    case 'Assault':
+      return '/assets/lobby/ships/maelstrom.png';
+    case 'Tactical':
+      return '/assets/lobby/ships/spectre.png';
+    case 'Guardian':
+      return '/assets/lobby/ships/bastion.png';
+    default:
+      return '/assets/lobby/ships/vanguard.png';
+  }
+}
+
 export const WEAPON_CATALOG: WeaponDefinition[] = [
   {
     id: 'cavitation_cannons',

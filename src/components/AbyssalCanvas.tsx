@@ -59,7 +59,11 @@ import {
   createVanguardShip,
 } from '../game/models';
 import { soundEngine } from '../game/audio';
+<<<<<<< HEAD
 import { createHangarLife } from '../game/hangarLife';
+=======
+import { createAbyssalDomeHangar } from '../game/hangarScene';
+>>>>>>> a549c306a6a8bbf6c210b981d5960a930dfe990c
 import {
   AimableColliderTarget,
   checkSweptSphereHit,
@@ -327,90 +331,18 @@ export const AbyssalCanvas: React.FC<AbyssalCanvasProps> = ({
     const vanguard = createVanguardShip(mats);
     scene.add(vanguard.group);
 
-    // 4b. 3D Underwater Command Berth (Docking Rings, Contact Shadow, Volumetric Light Shafts & Gantry Arches)
-    const hangarBerthGroup = new THREE.Group();
-    scene.add(hangarBerthGroup);
-
-    const dockPlatformGroup = new THREE.Group();
-    dockPlatformGroup.position.set(0, -1.65, 0);
-    hangarBerthGroup.add(dockPlatformGroup);
-
-    const dockShadowMat = new THREE.MeshBasicMaterial({
-      color: 0x01040a,
-      transparent: true,
-      opacity: 0.55,
-      depthWrite: false,
-    });
-    const dockShadowPlane = new THREE.Mesh(
-      new THREE.CircleGeometry(3.2, 48),
-      dockShadowMat,
+    // 4b. 3D Underwater Glass Dome Command Hangar (Turntable, Fleet Bays, Holo Globe, Whale & Citadel)
+    const hangarScene = createAbyssalDomeHangar(
+      renderer, vanguard.createDockedModel,
     );
-    dockShadowPlane.rotation.x = -Math.PI / 2;
-    dockShadowPlane.position.y = -0.02;
-    dockPlatformGroup.add(dockShadowPlane);
-
-    const dockRingInnerMat = new THREE.MeshBasicMaterial({
-      color: 0x06b6d4,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const dockRingInner = new THREE.Mesh(
-      new THREE.RingGeometry(2.55, 2.72, 64),
+    const hangarBerthGroup = hangarScene.group;
+    const {
+      dockPlatformGroup,
       dockRingInnerMat,
-    );
-    dockRingInner.rotation.x = -Math.PI / 2;
-    dockPlatformGroup.add(dockRingInner);
-
-    const dockRingOuterMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.2,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const dockRingOuter = new THREE.Mesh(
-      new THREE.RingGeometry(3.65, 3.74, 48),
       dockRingOuterMat,
-    );
-    dockRingOuter.rotation.x = -Math.PI / 2;
-    dockPlatformGroup.add(dockRingOuter);
-
-    const volumetricConeGeo = new THREE.ConeGeometry(3.8, 14, 24, 1, true);
-    const volumetricConeMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.055,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const volumetricCones: THREE.Mesh[] = [];
-    [-3.2, 0, 3.2].forEach((cx, idx) => {
-      const cone = new THREE.Mesh(volumetricConeGeo, volumetricConeMat);
-      cone.position.set(cx, 5.2, idx === 1 ? -0.5 : -2.2);
-      cone.rotation.z = cx * -0.04;
-      hangarBerthGroup.add(cone);
-      volumetricCones.push(cone);
-    });
-
-    const gantryArchGeo = new THREE.TorusGeometry(11.5, 0.28, 8, 36, Math.PI);
-    const gantryArchMat = new THREE.MeshStandardMaterial({
-      color: 0x0a192f,
-      roughness: 0.5,
-      metalness: 0.75,
-    });
-    [-7.5, -16.5].forEach((gz) => {
-      const arch = new THREE.Mesh(gantryArchGeo, gantryArchMat);
-      arch.position.set(0, -3.5, gz);
-      hangarBerthGroup.add(arch);
-    });
+      volumetricConeMat,
+    } = hangarScene;
+    scene.add(hangarBerthGroup);
 
     const hangarLife = createHangarLife(scene, mats, vanguard.group);
 
@@ -1853,13 +1785,17 @@ export const AbyssalCanvas: React.FC<AbyssalCanvasProps> = ({
       sim.hull = Math.min(sim.maxHull, sim.hull);
       sim.shield = Math.min(sim.maxShield, sim.shield);
 
-      vanguard.setAppearance(ship.id, cosmetic.trimColorHex, {
+      const appearance = {
+        shipId: ship.id,
+        trimHex: cosmetic.trimColorHex,
         primaryWeaponId: playerSave.equippedPrimaryWeapon,
         secondaryWeaponId: playerSave.equippedSecondaryWeapon,
         activeUpgrades: playerSave.activeUpgrades,
         upgradeTiers: playerSave.upgradeTiers,
         pilotLevel: playerSave.pilotLevel,
-      });
+      };
+      vanguard.setAppearance(ship.id, cosmetic.trimColorHex, appearance);
+      hangarScene.updateLobbyFleet(ship.id, JSON.stringify(appearance));
     }
 
     function buyOrToggleUpgrade(upgradeId: UpgradeId) {
@@ -3608,6 +3544,14 @@ export const AbyssalCanvas: React.FC<AbyssalCanvasProps> = ({
             -0.32,
             0.42,
           );
+        } else if (e.pointerType === 'mouse') {
+          const rect = renderer.domElement.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            const ny = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+            sim.aimX = THREE.MathUtils.clamp(nx, -0.95, 0.95);
+            sim.aimY = THREE.MathUtils.clamp(ny, -0.88, 0.88);
+          }
         }
         return;
       }
@@ -3848,6 +3792,8 @@ export const AbyssalCanvas: React.FC<AbyssalCanvasProps> = ({
       vanguard.setAbilityVisualState(
         currentMode === 'playing' && sim.activeAbilityTimer > 0,
       );
+      const isDockedTitleIdle =
+        currentMode === 'title' && thrusterSurgeTimer <= 0;
       vanguard.updateShipEffects(
         elapsed,
         dt,
@@ -3855,6 +3801,7 @@ export const AbyssalCanvas: React.FC<AbyssalCanvasProps> = ({
         steerNormalized,
         lowHullDamageRatio,
         sim.barrelRollTimer > 0,
+        isDockedTitleIdle,
       );
 
       // Phase 11 Damage Animation: Minor electrical discharge & cavitation bubble leakage when hull is low
@@ -3941,30 +3888,206 @@ export const AbyssalCanvas: React.FC<AbyssalCanvasProps> = ({
       }
       burstInstanced.instanceMatrix.needsUpdate = true;
 
-      if (
-        currentMode === 'title' ||
-        currentMode === 'market' ||
-        currentMode === 'hangar' ||
+      if (currentMode === 'title' || currentMode === 'settings') {
+        hangarBerthGroup.visible = true;
+        pillarInstanced.visible = false;
+        planktonInstanced.visible = false;
+        vanguard.group.visible = false;
+        aimDebugGroup.visible = false;
+
+        // Smooth camera parallax + subtle breathing drift over full-screen 16:9 diorama
+        const parallaxX =
+          sim.aimX * 0.24 +
+          Math.sin(elapsed * 0.28) * 0.09 +
+          Math.sin(hangarUserYaw) * 0.2;
+        const parallaxY =
+          sim.aimY * 0.14 +
+          Math.cos(elapsed * 0.34) * 0.05 +
+          hangarUserPitch * 0.15;
+
+        camera.position.x = THREE.MathUtils.damp(
+          camera.position.x,
+          parallaxX,
+          4.5,
+          dt,
+        );
+        camera.position.y = THREE.MathUtils.damp(
+          camera.position.y,
+          parallaxY,
+          4.5,
+          dt,
+        );
+        camera.position.z = THREE.MathUtils.damp(
+          camera.position.z,
+          10.0,
+          5.0,
+          dt,
+        );
+
+        camLookTarget.x = THREE.MathUtils.damp(
+          camLookTarget.x,
+          parallaxX * 0.25,
+          5.0,
+          dt,
+        );
+        camLookTarget.y = THREE.MathUtils.damp(
+          camLookTarget.y,
+          parallaxY * 0.25,
+          5.0,
+          dt,
+        );
+        camLookTarget.z = THREE.MathUtils.damp(camLookTarget.z, 0, 5.0, dt);
+        camera.lookAt(camLookTarget);
+        camera.fov = THREE.MathUtils.damp(camera.fov, 48, 5, dt);
+        camera.updateProjectionMatrix();
+
+        hangarScene.updateLobbyDiorama(
+          elapsed,
+          dt,
+          thrusterSurgeTimer,
+          camera,
+          sim.aimX,
+          sim.aimY,
+        );
+      } else if (currentMode === 'hangar') {
+        hangarBerthGroup.visible = true;
+        pillarInstanced.visible = false;
+        planktonInstanced.visible = false;
+        vanguard.group.visible = false;
+        aimDebugGroup.visible = false;
+
+        const parallaxX =
+          sim.aimX * 0.22 +
+          Math.sin(elapsed * 0.26) * 0.08 +
+          Math.sin(hangarUserYaw) * 0.18;
+        const parallaxY =
+          sim.aimY * 0.12 +
+          Math.cos(elapsed * 0.32) * 0.04 +
+          hangarUserPitch * 0.14;
+
+        camera.position.x = THREE.MathUtils.damp(
+          camera.position.x,
+          parallaxX,
+          4.5,
+          dt,
+        );
+        camera.position.y = THREE.MathUtils.damp(
+          camera.position.y,
+          parallaxY,
+          4.5,
+          dt,
+        );
+        camera.position.z = THREE.MathUtils.damp(
+          camera.position.z,
+          10.0,
+          5.0,
+          dt,
+        );
+
+        camLookTarget.x = THREE.MathUtils.damp(
+          camLookTarget.x,
+          parallaxX * 0.25,
+          5.0,
+          dt,
+        );
+        camLookTarget.y = THREE.MathUtils.damp(
+          camLookTarget.y,
+          parallaxY * 0.25,
+          5.0,
+          dt,
+        );
+        camLookTarget.z = THREE.MathUtils.damp(camLookTarget.z, 0, 5.0, dt);
+        camera.lookAt(camLookTarget);
+        camera.fov = THREE.MathUtils.damp(camera.fov, 48, 5, dt);
+        camera.updateProjectionMatrix();
+
+        const previewShipDef =
+          SHIP_CATALOG.find((s) => s.id === lastPreviewedShipId) ||
+          SHIP_CATALOG[0];
+        hangarScene.updateHangarBay(
+          elapsed,
+          dt,
+          camera,
+          lastPreviewedShipId,
+          hangarUserYaw,
+          hangarUserPitch,
+          previewShipDef.propulsionVfxConfig.primaryColorHex,
+        );
+      } else if (
         currentMode === 'campaign_map' ||
         currentMode === 'briefing' ||
+        currentMode === 'market' ||
+        currentMode === 'upgrades'
+      ) {
+        hangarBerthGroup.visible = true;
+        pillarInstanced.visible = false;
+        planktonInstanced.visible = false;
+        vanguard.group.visible = false;
+        aimDebugGroup.visible = false;
+
+        const parallaxX =
+          sim.aimX * 0.24 + Math.sin(elapsed * 0.24) * 0.08;
+        const parallaxY =
+          sim.aimY * 0.14 + Math.cos(elapsed * 0.3) * 0.05;
+
+        camera.position.x = THREE.MathUtils.damp(
+          camera.position.x,
+          parallaxX,
+          4.5,
+          dt,
+        );
+        camera.position.y = THREE.MathUtils.damp(
+          camera.position.y,
+          parallaxY,
+          4.5,
+          dt,
+        );
+        camera.position.z = THREE.MathUtils.damp(
+          camera.position.z,
+          10.0,
+          5.0,
+          dt,
+        );
+
+        camLookTarget.x = THREE.MathUtils.damp(
+          camLookTarget.x,
+          parallaxX * 0.25,
+          5.0,
+          dt,
+        );
+        camLookTarget.y = THREE.MathUtils.damp(
+          camLookTarget.y,
+          parallaxY * 0.25,
+          5.0,
+          dt,
+        );
+        camLookTarget.z = THREE.MathUtils.damp(camLookTarget.z, 0, 5.0, dt);
+        camera.lookAt(camLookTarget);
+        camera.fov = THREE.MathUtils.damp(camera.fov, 48, 5, dt);
+        camera.updateProjectionMatrix();
+
+        hangarScene.updateMissionSelectBg(
+          elapsed,
+          dt,
+          camera,
+          sim.aimX,
+          sim.aimY,
+        );
+      } else if (
         currentMode === 'rewards' ||
-        currentMode === 'profile' ||
-        currentMode === 'settings'
+        currentMode === 'profile'
       ) {
         // Seamless 3D Abyssal Command Berth & Camera Choreography around the live hero craft
         hangarBerthGroup.visible = true;
+        pillarInstanced.visible = false;
+        planktonInstanced.visible = true;
         vanguard.group.visible = true;
         aimDebugGroup.visible = false;
 
         const titleDepthWave = (Math.sin(elapsed * 0.35) + 1) * 0.5;
         updateDepthAtmosphere(selectedStageRef.current, titleDepthWave, 0, dt);
 
-        // Animate underwater berth rings & volumetric floodlights
-        dockRingInner.rotation.z = elapsed * (thrusterSurgeTimer > 0 ? 1.1 : 0.3);
-        dockRingOuter.rotation.z = -elapsed * 0.18;
-        volumetricCones.forEach((cone, idx) => {
-          cone.rotation.x = Math.sin(elapsed * 0.5 + idx) * 0.05;
-        });
+        hangarScene.updateBerth3D(elapsed, dt, thrusterSurgeTimer);
 
         const idleBob = Math.sin(elapsed * 1.65) * 0.11;
         const idlePitch = Math.sin(elapsed * 1.1) * 0.04;
@@ -3990,6 +4113,7 @@ export const AbyssalCanvas: React.FC<AbyssalCanvasProps> = ({
         const portraitSheetOffsetY =
           !hangarCenteredInspect && isPortraitViewport ? -0.72 : -0.05;
 
+<<<<<<< HEAD
         if (currentMode === 'title') {
           targetShipX = 0;
           targetShipScale = isPortraitViewport ? 0.82 : 0.88;
@@ -4052,9 +4176,11 @@ export const AbyssalCanvas: React.FC<AbyssalCanvasProps> = ({
           targetLookY = portraitSheetOffsetY;
           targetLookZ = isCenteredMobileOrInspect ? 0 : -2.5;
         } else if (
+=======
+        if (
+>>>>>>> a549c306a6a8bbf6c210b981d5960a930dfe990c
           currentMode === 'rewards' ||
-          currentMode === 'profile' ||
-          currentMode === 'settings'
+          currentMode === 'profile'
         ) {
           targetShipX = isCenteredMobileOrInspect ? 0 : -1.65;
           targetShipScale = 1.22;
@@ -4186,6 +4312,9 @@ export const AbyssalCanvas: React.FC<AbyssalCanvasProps> = ({
         camera.updateProjectionMatrix();
       } else if (currentMode === 'playing') {
         hangarBerthGroup.visible = false;
+        pillarInstanced.visible = true;
+        planktonInstanced.visible = true;
+        vanguard.group.visible = true;
         vanguard.group.scale.setScalar(1);
         // --- ACTIVE 60FPS DOGFIGHTING SIMULATION ---
         const activeMission = getActiveMission();
@@ -6164,7 +6293,11 @@ export const AbyssalCanvas: React.FC<AbyssalCanvasProps> = ({
         handleHangarCameraEvent,
       );
       window.removeEventListener('resize', handleResize);
+<<<<<<< HEAD
       hangarLife.dispose();
+=======
+      hangarScene.dispose();
+>>>>>>> a549c306a6a8bbf6c210b981d5960a930dfe990c
       renderer.dispose();
     };
   }, []);

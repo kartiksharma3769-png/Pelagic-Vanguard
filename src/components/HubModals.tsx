@@ -3,21 +3,29 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  ChevronDown,
   Compass,
   Crosshair,
+  Database,
   Eye,
   Flame,
   Gamepad2,
+  Gauge,
   Lock,
+  Monitor,
+  Music,
   Play,
+  Rocket,
   RotateCcw,
-  Sliders,
   Sparkles,
   Target,
   Trophy,
   User,
   Vibrate,
   Volume2,
+  VolumeX,
+  X,
+  Zap,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -26,7 +34,6 @@ import {
   DAILY_OBJECTIVES_CATALOG,
   DIFFICULTY_CONFIGS,
   MISSION_CATALOG,
-  SHIP_CATALOG,
   STAGE_CONFIGS,
 } from '../game/stages';
 import {
@@ -40,10 +47,9 @@ import {
 import {
   calculateFleetPower,
   getAchievementProgress,
-  getXpForNextLevel,
   isMissionUnlocked,
-  validateCallsign,
 } from '../game/saveManager';
+import { soundEngine } from '../game/audio';
 
 /* ============================================================================
  * SECTOR ENVIRONMENTAL ARTWORK BANNER (Compact Mobile Height)
@@ -421,6 +427,9 @@ export const MissionSelectModal: React.FC<MissionSelectModalProps> = ({
 
               <button
                 onClick={() => {
+                  if (tab !== 'special') {
+                    soundEngine.playTabSwitch(3);
+                  }
                   setTab('special');
                   onSelectMission('flight_school_01');
                 }}
@@ -587,6 +596,7 @@ export const MissionSelectModal: React.FC<MissionSelectModalProps> = ({
  * ========================================================================== */
 interface ObjectivesModalProps {
   save: PlayerSaveData;
+  initialSection?: 'daily' | 'milestones';
   onClaimDaily: (id: string) => void;
   onClaimAchievement: (id: string) => void;
   onOpenProfile?: () => void;
@@ -595,12 +605,13 @@ interface ObjectivesModalProps {
 
 export const ObjectivesModal: React.FC<ObjectivesModalProps> = ({
   save,
+  initialSection = 'daily',
   onClaimDaily,
   onClaimAchievement,
   onOpenProfile,
   onClose,
 }) => {
-  const [section, setSection] = useState<'daily' | 'milestones'>('daily');
+  const [section, setSection] = useState(initialSection);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
 
   const categories = [
@@ -669,7 +680,10 @@ export const ObjectivesModal: React.FC<ObjectivesModalProps> = ({
       <div className="px-3 sm:px-5 pt-3 pb-2 shrink-0 max-w-4xl w-full mx-auto space-y-2">
         <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-900/90 p-1 ring-1 ring-white/10">
           <button
-            onClick={() => setSection('daily')}
+            onClick={() => {
+              if (section !== 'daily') soundEngine.playTabSwitch(0);
+              setSection('daily');
+            }}
             className={`min-h-[44px] rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
               section === 'daily'
                 ? 'bg-amber-400 text-slate-950'
@@ -680,7 +694,10 @@ export const ObjectivesModal: React.FC<ObjectivesModalProps> = ({
             <span>Daily Directives</span>
           </button>
           <button
-            onClick={() => setSection('milestones')}
+            onClick={() => {
+              if (section !== 'milestones') soundEngine.playTabSwitch(1);
+              setSection('milestones');
+            }}
             className={`min-h-[44px] rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
               section === 'milestones'
                 ? 'bg-cyan-400 text-slate-950'
@@ -882,239 +899,6 @@ export const ObjectivesModal: React.FC<ObjectivesModalProps> = ({
 };
 
 /* ============================================================================
- * 3. MOBILE PILOT PROFILE & FLEET DOSSIER
- * ========================================================================== */
-interface PilotProfileModalProps {
-  save: PlayerSaveData;
-  onUpdateCallsign: (newCallsign: string) => void;
-  onOpenObjectives?: () => void;
-  onClose: () => void;
-}
-
-export const PilotProfileModal: React.FC<PilotProfileModalProps> = ({
-  save,
-  onUpdateCallsign,
-  onOpenObjectives,
-  onClose,
-}) => {
-  const [draftName, setDraftName] = useState(save.callsign);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [savedToast, setSavedToast] = useState(false);
-
-  const nextLevelXp = getXpForNextLevel(save.pilotLevel);
-  const fleetPower = calculateFleetPower(save);
-
-  const handleSaveName = (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = validateCallsign(draftName);
-    if (!res.valid) {
-      setErrorMsg(res.error || 'Invalid callsign');
-      return;
-    }
-    setErrorMsg(null);
-    onUpdateCallsign(res.sanitized);
-    setDraftName(res.sanitized);
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 2000);
-  };
-
-  return (
-    <div className="pointer-events-auto relative h-full w-full bg-slate-950/94 backdrop-blur-md flex flex-col select-none overflow-hidden">
-      <div className="flex items-center justify-between gap-2 px-3 sm:px-5 pt-2.5 pb-3 border-b border-white/10 pt-safe px-safe shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <button
-            onClick={onClose}
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-2xl bg-white/5 ring-1 ring-white/10 px-3 text-xs font-semibold text-slate-200 active:scale-95 transition cursor-pointer shrink-0"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span>Berth</span>
-          </button>
-          <div className="min-w-0">
-            <div className="text-[11px] font-medium text-cyan-400">
-              Commander Dossier
-            </div>
-            <h2 className="font-display text-sm sm:text-lg font-bold text-white truncate">
-              {save.callsign}
-            </h2>
-          </div>
-        </div>
-
-        {onOpenObjectives && (
-          <button
-            onClick={onOpenObjectives}
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-2xl bg-amber-500/15 ring-1 ring-amber-400/35 px-3 text-xs font-semibold text-amber-200 active:scale-95 transition cursor-pointer shrink-0"
-          >
-            <Trophy className="h-4 w-4" />
-            <span>Rewards</span>
-          </button>
-        )}
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-3 sm:px-5 py-4 pb-safe max-w-4xl w-full mx-auto space-y-4">
-        {/* Pilot Rank Banner & Callsign Registry */}
-        <div className="rounded-3xl border border-cyan-500/30 bg-gradient-to-br from-slate-900/90 via-slate-950 to-slate-950 p-4 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-400">
-                Fleet Power {fleetPower} PWR
-              </span>
-              <div className="mt-0.5 font-display text-xl font-black text-white">
-                Level {save.pilotLevel} Commander
-              </div>
-            </div>
-            <div className="font-mono text-right tabular-nums">
-              <div className="text-[11px] text-slate-400">XP</div>
-              <div className="text-xs font-bold text-cyan-300">
-                {save.pilotXp} / {nextLevelXp}
-              </div>
-            </div>
-          </div>
-
-          <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
-            <div
-              className="h-full bg-cyan-400"
-              style={{
-                width: `${Math.min(100, (save.pilotXp / nextLevelXp) * 100)}%`,
-              }}
-            />
-          </div>
-
-          <form
-            onSubmit={handleSaveName}
-            className="pt-2.5 border-t border-white/10 flex flex-wrap items-center gap-2"
-          >
-            <input
-              type="text"
-              value={draftName}
-              onChange={(e) => setDraftName(e.target.value)}
-              maxLength={16}
-              placeholder="Callsign"
-              className="min-h-[44px] flex-1 min-w-[140px] rounded-xl border border-white/15 bg-slate-900 px-3 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
-            />
-            <button
-              type="submit"
-              className="min-h-[44px] rounded-xl bg-cyan-400 px-4 text-xs font-bold text-slate-950 active:scale-95 cursor-pointer"
-            >
-              Save Callsign
-            </button>
-            {errorMsg && (
-              <span className="w-full text-xs text-rose-400">{errorMsg}</span>
-            )}
-            {savedToast && (
-              <span className="w-full text-xs text-emerald-400">
-                Callsign updated in fleet registry.
-              </span>
-            )}
-          </form>
-        </div>
-
-        {/* Fleet Collection Showcase */}
-        <div>
-          <div className="flex items-center justify-between mb-2 px-1">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
-              Fleet Collection ({save.ownedShips.length}/{SHIP_CATALOG.length})
-            </span>
-            <span className="font-mono text-xs text-cyan-300 tabular-nums">
-              {save.ownedWeapons.length}/6 Weapons · {save.ownedUpgrades.length}
-              /8 Modules
-            </span>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {SHIP_CATALOG.map((ship, idx) => {
-              const owned = save.ownedShips.includes(ship.id);
-              const active = save.selectedShip === ship.id;
-              return (
-                <div
-                  key={ship.id}
-                  className={`rounded-2xl p-3 border ${
-                    active
-                      ? 'border-emerald-400/60 bg-emerald-950/20'
-                      : owned
-                        ? 'border-cyan-500/35 bg-slate-900/75'
-                        : 'border-white/5 bg-slate-950/45 opacity-55'
-                  }`}
-                >
-                  <div
-                    className="text-[10px] font-bold uppercase truncate"
-                    style={{ color: ship.accentColor }}
-                  >
-                    T{ship.tier || idx + 1} · {ship.rarity}
-                  </div>
-                  <div className="mt-0.5 text-xs font-bold text-white truncate">
-                    {ship.name}
-                  </div>
-                  <div className="text-[10px] text-slate-400 truncate">
-                    {ship.roleTitle}
-                  </div>
-                  <div className="mt-1.5 font-mono text-[10px]">
-                    {active ? (
-                      <span className="text-emerald-300 font-bold">
-                        Flagship
-                      </span>
-                    ) : owned ? (
-                      <span className="text-cyan-300">Owned</span>
-                    ) : (
-                      <span className="text-slate-500">Locked</span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Career Combat Record */}
-        <div>
-          <div className="text-xs font-bold uppercase tracking-wider text-slate-300 mb-2 px-1">
-            Career Combat Record
-          </div>
-          <div className="rounded-2xl border border-white/10 bg-slate-900/65 divide-y divide-white/10 font-mono text-xs tabular-nums">
-            <div className="flex items-center justify-between px-4 py-3">
-              <span className="text-slate-400">Sorties / Victories</span>
-              <span className="text-white font-bold">
-                {save.stats.totalSortiesLaunched} ·{' '}
-                <span className="text-emerald-300">
-                  {save.stats.totalVictories} Cleared
-                </span>
-              </span>
-            </div>
-            <div className="flex items-center justify-between px-4 py-3">
-              <span className="text-slate-400">Hostiles / Elites</span>
-              <span className="text-cyan-300 font-bold">
-                {save.stats.totalEnemiesDefeated} ({save.stats.totalElitesDefeated}{' '}
-                Elites)
-              </span>
-            </div>
-            <div className="flex items-center justify-between px-4 py-3">
-              <span className="text-slate-400">Bosses / Appendages</span>
-              <span className="text-rose-300 font-bold">
-                {save.stats.totalBossesDefeated} ·{' '}
-                <span className="text-amber-300">
-                  {save.stats.totalAppendagesSevered} Cut
-                </span>
-              </span>
-            </div>
-            <div className="flex items-center justify-between px-4 py-3">
-              <span className="text-slate-400">Sonar / Torpedoes</span>
-              <span className="text-sky-300 font-bold">
-                {save.stats.totalSonarPulsesUsed} ·{' '}
-                {save.stats.totalTorpedoesFired}
-              </span>
-            </div>
-            <div className="flex items-center justify-between px-4 py-3">
-              <span className="text-slate-400">High Score</span>
-              <span className="text-amber-300 font-bold">
-                {save.highScore.toLocaleString()} PTS
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-/* ============================================================================
  * 4. MOBILE GAME SYSTEM & TOUCH CONTROLS SETTINGS
  * ========================================================================== */
 interface SettingsModalProps {
@@ -1125,12 +909,146 @@ interface SettingsModalProps {
 }
 
 type SettingsCategory =
-  | 'controls'
-  | 'gameplay'
+  | 'game'
   | 'graphics'
   | 'audio'
-  | 'accessibility'
-  | 'data';
+  | 'controls'
+  | 'account';
+
+const SETTINGS_TAB_CHAMFER_CLIP =
+  'polygon(10px 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 10px 100%, 0 50%)';
+const SAVE_CTA_CHAMFER_CLIP =
+  'polygon(14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0 50%)';
+
+const SettingsToggleSwitch: React.FC<{
+  checked: boolean;
+  label: string;
+  onToggle: () => void;
+}> = ({ checked, label, onToggle }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={label}
+    onClick={onToggle}
+    className={`relative inline-flex h-7 w-[64px] shrink-0 items-center rounded-full border transition-all cursor-pointer ${
+      checked
+        ? 'border-cyan-300/85 bg-gradient-to-r from-[#0284c7] via-[#0ea5e9] to-[#22d3ee] shadow-[0_0_16px_rgba(34,211,238,0.55)]'
+        : 'border-slate-500/45 bg-slate-900/85 hover:border-cyan-400/40'
+    }`}
+  >
+    <span
+      className={`text-[10px] font-extrabold uppercase tracking-wider transition-all ${
+        checked ? 'ml-2.5 text-white drop-shadow' : 'ml-auto mr-2 text-slate-400'
+      }`}
+    >
+      {checked ? 'ON' : 'OFF'}
+    </span>
+    <span
+      className={`absolute top-1/2 h-5 w-5 -translate-y-1/2 rounded-full transition-all ${
+        checked
+          ? 'right-1 bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]'
+          : 'left-1 bg-slate-400'
+      }`}
+    />
+  </button>
+);
+
+const SettingsCyanSlider: React.FC<{
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  ariaLabel: string;
+  onChange: (value: number) => void;
+}> = ({ value, min, max, step, ariaLabel, onChange }) => {
+  const pct = Math.max(
+    0,
+    Math.min(100, ((value - min) / Math.max(1, max - min)) * 100),
+  );
+  return (
+    <div className="flex items-center gap-2.5 min-w-0 flex-1 max-w-[230px]">
+      <div className="relative flex h-6 flex-1 items-center">
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900/95 ring-1 ring-cyan-400/20">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-sky-500 via-cyan-400 to-cyan-200 shadow-[0_0_10px_rgba(34,211,238,0.85)]"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        <div
+          className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white ring-2 ring-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.95)]"
+          style={{ left: `${pct}%` }}
+        />
+        <input
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          aria-label={ariaLabel}
+          onChange={(e) => onChange(parseInt(e.target.value, 10))}
+          className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+        />
+      </div>
+      <span className="w-10 shrink-0 text-right font-mono-tabular text-xs font-bold text-slate-100">
+        {value}%
+      </span>
+    </div>
+  );
+};
+
+const SettingsSelectControl: React.FC<{
+  value: string | number;
+  ariaLabel: string;
+  options: { value: string | number; label: string }[];
+  onChange: (value: string) => void;
+}> = ({ value, ariaLabel, options, onChange }) => (
+  <div className="relative w-36 sm:w-44 shrink-0">
+    <select
+      aria-label={ariaLabel}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="h-8 w-full appearance-none rounded-lg border border-cyan-400/35 bg-slate-900/80 pl-3 pr-8 text-xs sm:text-[13px] font-semibold text-slate-100 shadow-[inset_0_1px_0_rgba(165,243,252,0.12)] transition hover:border-cyan-300/70 focus:border-cyan-300 focus:outline-none cursor-pointer"
+    >
+      {options.map((opt) => (
+        <option
+          key={String(opt.value)}
+          value={opt.value}
+          className="bg-slate-950 text-slate-100"
+        >
+          {opt.label}
+        </option>
+      ))}
+    </select>
+    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-cyan-300" />
+  </div>
+);
+
+const SettingsRow: React.FC<{
+  icon: React.ReactNode;
+  label: string;
+  sublabel?: string;
+  children: React.ReactNode;
+}> = ({ icon, label, sublabel, children }) => (
+  <div className="flex min-h-[40px] items-center justify-between gap-3 py-1">
+    <div className="flex min-w-0 items-center gap-2.5">
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-cyan-400/20 bg-cyan-500/10 text-cyan-300">
+        {icon}
+      </span>
+      <div className="min-w-0">
+        <div className="truncate text-xs sm:text-sm font-semibold text-slate-100">
+          {label}
+        </div>
+        {sublabel && (
+          <div className="truncate text-[10px] sm:text-[11px] text-slate-400">
+            {sublabel}
+          </div>
+        )}
+      </div>
+    </div>
+    <div className="flex shrink-0 items-center">{children}</div>
+  </div>
+);
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
@@ -1138,605 +1056,655 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onResetSave,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<SettingsCategory>('controls');
+  const [activeTab, setActiveTab] = useState<SettingsCategory>('game');
   const [confirmReset, setConfirmReset] = useState(false);
 
   const tabs: { id: SettingsCategory; label: string }[] = [
-    { id: 'controls', label: 'Controls' },
-    { id: 'gameplay', label: 'Gameplay' },
+    { id: 'game', label: 'Game' },
     { id: 'graphics', label: 'Graphics' },
     { id: 'audio', label: 'Audio' },
-    { id: 'accessibility', label: 'Access' },
-    { id: 'data', label: 'Data' },
+    { id: 'controls', label: 'Controls' },
+    { id: 'account', label: 'Account' },
   ];
 
+  const handleSaveAndClose = () => {
+    onUpdateSettings({ ...settings });
+    onClose();
+  };
+
   return (
-    <div className="pointer-events-auto relative h-full w-full bg-slate-950/94 backdrop-blur-md flex flex-col select-none overflow-hidden">
-      {/* Top Bar */}
-      <div className="flex items-center justify-between gap-2 px-3 sm:px-5 pt-2.5 pb-3 border-b border-white/10 pt-safe px-safe shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <button
-            onClick={onClose}
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-2xl bg-white/5 ring-1 ring-white/10 px-3 text-xs font-semibold text-slate-200 active:scale-95 transition cursor-pointer shrink-0"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span>Berth</span>
-          </button>
-          <div className="min-w-0">
-            <div className="text-[11px] font-medium text-cyan-400">
-              Mobile Console Preferences
-            </div>
-            <h2 className="font-display text-sm sm:text-lg font-bold text-white truncate">
-              Settings
-            </h2>
-          </div>
-        </div>
+    <div className="pointer-events-auto relative flex h-full w-full flex-col justify-between gap-2.5 sm:gap-3 overflow-hidden select-none px-1 sm:px-3 py-1 sm:py-2">
+      {/* Main Translucent Dark-Blue Glass Settings Panel */}
+      <div className="relative flex w-full max-w-3xl flex-1 min-h-0 flex-col lg:mr-auto justify-center">
+        <div className="relative flex max-h-full w-full flex-col overflow-hidden rounded-xl border border-cyan-400/45 bg-slate-950/65 backdrop-blur-md shadow-[0_0_32px_rgba(6,182,212,0.2),inset_0_1px_0_rgba(165,243,252,0.18)]">
+          {/* Top Cyan Accent Rim */}
+          <div className="pointer-events-none h-[1.5px] w-full bg-gradient-to-r from-cyan-400/20 via-cyan-300/85 to-cyan-400/20" />
 
-        <button
-          onClick={onClose}
-          className="min-h-[44px] rounded-2xl bg-cyan-400 px-4 text-xs font-bold text-slate-950 active:scale-95 transition cursor-pointer shrink-0"
-        >
-          Done
-        </button>
-      </div>
-
-      {/* Scrollable Category Tabs */}
-      <div className="px-3 sm:px-5 pt-3 pb-2 shrink-0 max-w-3xl w-full mx-auto">
-        <div className="flex gap-1.5 overflow-x-auto no-scrollbar rounded-2xl bg-slate-900/90 p-1 ring-1 ring-white/10">
-          {tabs.map((t) => {
-            const active = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                onClick={() => setActiveTab(t.id)}
-                className={`min-h-[42px] flex-1 min-w-[74px] rounded-xl px-2.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-cyan-400 text-slate-950 font-bold'
-                    : 'text-slate-300'
-                }`}
-              >
-                {t.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto px-3 sm:px-5 pb-6 pb-safe max-w-3xl w-full mx-auto space-y-3">
-        {/* 1. CONTROLS CATEGORY */}
-        {activeTab === 'controls' && (
-          <div className="space-y-3">
-            <div className="rounded-2xl border border-cyan-500/30 bg-cyan-950/15 p-4 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-sm font-bold text-white">
-                  <Sparkles className="h-4 w-4 text-emerald-400 shrink-0" />
-                  <span>Combat Auto-Fire</span>
-                </div>
-                <p className="mt-0.5 text-xs text-slate-300">
-                  Automatically fires primary cannons when hostiles or boss weak points enter range.
-                </p>
-              </div>
-              <button
-                onClick={() =>
-                  onUpdateSettings({ autoFire: !settings.autoFire })
-                }
-                className={`min-h-[44px] shrink-0 rounded-xl px-4 text-xs font-bold transition cursor-pointer ${
-                  settings.autoFire
-                    ? 'bg-emerald-400 text-slate-950'
-                    : 'bg-slate-800 text-slate-300 border border-white/10'
-                }`}
-              >
-                {settings.autoFire ? 'ON' : 'OFF'}
-              </button>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-4 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-sm font-bold text-white">
-                  <Vibrate className="h-4 w-4 text-cyan-400 shrink-0" />
-                  <span>Haptic Vibration Feedback</span>
-                </div>
-                <p className="mt-0.5 text-xs text-slate-300">
-                  Tactile vibration pulses on torpedo launches, sonar pings, and hull hits.
-                </p>
-              </div>
-              <button
-                onClick={() =>
-                  onUpdateSettings({ hapticsEnabled: !settings.hapticsEnabled })
-                }
-                className={`min-h-[44px] shrink-0 rounded-xl px-4 text-xs font-bold transition cursor-pointer ${
-                  settings.hapticsEnabled
-                    ? 'bg-cyan-400 text-slate-950'
-                    : 'bg-slate-800 text-slate-300 border border-white/10'
-                }`}
-              >
-                {settings.hapticsEnabled ? 'ON' : 'OFF'}
-              </button>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-4 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-sm font-bold text-white">
-                  <Gamepad2 className="h-4 w-4 text-cyan-400 shrink-0" />
-                  <span>Virtual Thumbstick & Touch Buttons</span>
-                </div>
-                <p className="mt-0.5 text-xs text-slate-300">
-                  Displays dual-thumb flight stick and mobile combat triggers during sorties.
-                </p>
-              </div>
-              <button
-                onClick={() =>
-                  onUpdateSettings({
-                    touchControlsEnabled: !settings.touchControlsEnabled,
-                  })
-                }
-                className={`min-h-[44px] shrink-0 rounded-xl px-4 text-xs font-bold transition cursor-pointer ${
-                  settings.touchControlsEnabled
-                    ? 'bg-cyan-400 text-slate-950'
-                    : 'bg-slate-800 text-slate-300 border border-white/10'
-                }`}
-              >
-                {settings.touchControlsEnabled ? 'ON' : 'OFF'}
-              </button>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-4 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-sm font-bold text-white">
-                  <Crosshair className="h-4 w-4 text-emerald-400 shrink-0" />
-                  <span>3D Aiming & Hitbox Debug Visualizer</span>
-                </div>
-                <p className="mt-0.5 text-xs text-slate-300">
-                  Renders camera-to-reticle ray, world aim point, muzzle convergence lines, projectile velocity vectors, and hitbox spheres (or press F3 in flight).
-                </p>
-              </div>
-              <button
-                onClick={() =>
-                  onUpdateSettings({
-                    aimDebugEnabled: !settings.aimDebugEnabled,
-                  })
-                }
-                className={`min-h-[44px] shrink-0 rounded-xl px-4 text-xs font-bold transition cursor-pointer ${
-                  settings.aimDebugEnabled
-                    ? 'bg-emerald-400 text-slate-950'
-                    : 'bg-slate-800 text-slate-300 border border-white/10'
-                }`}
-              >
-                {settings.aimDebugEnabled ? 'ON' : 'OFF'}
-              </button>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-4 space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-200 mb-2">
-                  Touch Layout Preset
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      {
-                        id: 'standard',
-                        label: 'Standard',
-                        sub: 'Left Stick',
-                      },
-                      {
-                        id: 'left_handed',
-                        label: 'Left-Hand',
-                        sub: 'Right Stick',
-                      },
-                      {
-                        id: 'minimal',
-                        label: 'Minimal',
-                        sub: 'Compact Rings',
-                      },
-                    ] as {
-                      id: TouchLayoutPreset;
-                      label: string;
-                      sub: string;
-                    }[]
-                  ).map((preset) => (
-                    <button
-                      key={preset.id}
-                      onClick={() =>
-                        onUpdateSettings({ touchLayout: preset.id })
-                      }
-                      className={`min-h-[52px] rounded-xl border p-2.5 text-left transition cursor-pointer ${
-                        settings.touchLayout === preset.id
-                          ? 'border-cyan-400 bg-cyan-500/20 text-white'
-                          : 'border-white/10 bg-slate-950/60 text-slate-400'
-                      }`}
+          {/* 5 Chamfered Tabs Header */}
+          <div className="shrink-0 border-b border-cyan-400/25 bg-slate-950/45 px-2.5 sm:px-4 py-2">
+            <div className="flex sm:grid sm:grid-cols-5 items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {tabs.map((t, tabIdx) => {
+                const active = activeTab === t.id;
+                const selectSettingsTab = () => {
+                  if (t.id !== activeTab) {
+                    soundEngine.playTabSwitch(tabIdx);
+                    setActiveTab(t.id);
+                  }
+                };
+                if (active) {
+                  return (
+                    <div
+                      key={t.id}
+                      style={{ clipPath: SETTINGS_TAB_CHAMFER_CLIP }}
+                      className="shrink-0 bg-gradient-to-r from-cyan-300 via-sky-300 to-cyan-200 p-[1.5px] shadow-[0_0_16px_rgba(34,211,238,0.55)]"
                     >
-                      <div className="text-xs font-bold">{preset.label}</div>
-                      <div className="mt-0.5 text-[10px] opacity-80">
-                        {preset.sub}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
+                      <button
+                        type="button"
+                        onClick={selectSettingsTab}
+                        style={{ clipPath: SETTINGS_TAB_CHAMFER_CLIP }}
+                        className="flex h-8 sm:h-9 w-full min-w-[82px] items-center justify-center bg-gradient-to-r from-[#07337a] via-[#0c66d4] to-[#0ea5e9] px-4 font-display text-xs sm:text-sm font-bold tracking-wide text-white cursor-pointer whitespace-nowrap"
+                      >
+                        {t.label}
+                      </button>
+                    </div>
+                  );
+                }
 
-              <div>
-                <div className="flex justify-between text-xs font-medium text-slate-200 mb-1">
-                  <span>Virtual Stick Sensitivity</span>
-                  <span className="font-mono-tabular text-cyan-300 font-bold">
-                    {settings.joystickSensitivity}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={50}
-                  max={150}
-                  step={10}
-                  value={settings.joystickSensitivity}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      joystickSensitivity: parseInt(e.target.value, 10),
-                    })
-                  }
-                  className="w-full accent-cyan-400 cursor-pointer"
-                />
-              </div>
-
-              <div>
-                <div className="flex justify-between text-xs font-medium text-slate-200 mb-1">
-                  <span>Center Deadzone</span>
-                  <span className="font-mono-tabular text-cyan-300 font-bold">
-                    {settings.joystickDeadzone}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={5}
-                  max={25}
-                  step={5}
-                  value={settings.joystickDeadzone}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      joystickDeadzone: parseInt(e.target.value, 10),
-                    })
-                  }
-                  className="w-full accent-cyan-400 cursor-pointer"
-                />
-              </div>
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={selectSettingsTab}
+                    style={{ clipPath: SETTINGS_TAB_CHAMFER_CLIP }}
+                    className="flex h-8 sm:h-9 shrink-0 min-w-[78px] items-center justify-center px-3 font-display text-xs sm:text-sm font-medium tracking-wide text-slate-200/85 transition hover:bg-cyan-400/12 hover:text-white cursor-pointer whitespace-nowrap"
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
-        )}
 
-        {/* 2. GAMEPLAY CATEGORY */}
-        {activeTab === 'gameplay' && (
-          <div className="space-y-3">
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-4 flex items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-bold text-white">
-                  Acoustic Target Magnetism (Aim Assist)
+          {/* Scrollable Tab Body */}
+          <div className="flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-6 py-4 sm:py-5">
+            {/* 1. GAME TAB (2-column grid matching reference) */}
+            {activeTab === 'game' && (
+              <div className="relative grid grid-cols-1 md:grid-cols-2 gap-y-3 md:gap-x-8 items-start">
+                {/* Subtle vertical center divider on md+ */}
+                <div className="pointer-events-none hidden md:block absolute left-1/2 top-1 bottom-1 w-px -translate-x-1/2 bg-gradient-to-b from-transparent via-cyan-400/25 to-transparent" />
+
+                {/* Left Column: Selects & Volume Sliders */}
+                <div className="space-y-3">
+                  <SettingsRow
+                    icon={<Monitor className="h-4 w-4" />}
+                    label="Graphics Quality"
+                  >
+                    <SettingsSelectControl
+                      ariaLabel="Graphics Quality"
+                      value={settings.graphicsQuality}
+                      options={[
+                        { value: 'low', label: 'Low' },
+                        { value: 'medium', label: 'Medium' },
+                        { value: 'high', label: 'High' },
+                      ]}
+                      onChange={(val) =>
+                        onUpdateSettings({
+                          graphicsQuality: val as 'low' | 'medium' | 'high',
+                        })
+                      }
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Gauge className="h-4 w-4" />}
+                    label="FPS Cap"
+                  >
+                    <SettingsSelectControl
+                      ariaLabel="FPS Cap"
+                      value={settings.fpsCap}
+                      options={[
+                        { value: 30, label: '30 FPS' },
+                        { value: 60, label: '60 FPS' },
+                      ]}
+                      onChange={(val) =>
+                        onUpdateSettings({
+                          fpsCap: parseInt(val, 10) === 30 ? 30 : 60,
+                        })
+                      }
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Music className="h-4 w-4" />}
+                    label="Music Volume"
+                  >
+                    <SettingsCyanSlider
+                      ariaLabel="Music Volume"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={settings.musicVolume}
+                      onChange={(musicVolume) =>
+                        onUpdateSettings({ musicVolume })
+                      }
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Volume2 className="h-4 w-4" />}
+                    label="SFX Volume"
+                  >
+                    <SettingsCyanSlider
+                      ariaLabel="SFX Volume"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={settings.sfxVolume}
+                      onChange={(sfxVolume) => onUpdateSettings({ sfxVolume })}
+                    />
+                  </SettingsRow>
                 </div>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  Smoothly guides reticle & cavitation bolts toward nearby hostiles and exposed appendages.
-                </p>
-              </div>
-              <button
-                onClick={() =>
-                  onUpdateSettings({ aimAssist: !settings.aimAssist })
-                }
-                className={`min-h-[44px] shrink-0 rounded-xl px-4 text-xs font-bold transition cursor-pointer ${
-                  settings.aimAssist
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/50'
-                    : 'bg-slate-800 text-slate-400 border border-white/10'
-                }`}
-              >
-                {settings.aimAssist ? 'ON' : 'OFF'}
-              </button>
-            </div>
 
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-4">
-              <div className="flex justify-between text-xs font-medium text-slate-200 mb-1">
-                <span>Camera Impact Shake</span>
-                <span className="font-mono-tabular text-cyan-300 font-bold">
-                  {settings.cameraShakeIntensity}%
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 mb-2">
-                Intensity of hull tremors on torpedo hits and deep-pressure surges.
-              </p>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={10}
-                value={settings.cameraShakeIntensity}
-                onChange={(e) =>
-                  onUpdateSettings({
-                    cameraShakeIntensity: parseInt(e.target.value, 10),
-                  })
-                }
-                className="w-full accent-cyan-400 cursor-pointer"
-              />
-            </div>
-          </div>
-        )}
+                {/* Right Column: Glowing ON/OFF Pill Toggles */}
+                <div className="space-y-3 pt-2 border-t border-cyan-400/15 md:pt-0 md:border-t-0">
+                  <SettingsRow
+                    icon={<Crosshair className="h-4 w-4" />}
+                    label="Auto Aim"
+                  >
+                    <SettingsToggleSwitch
+                      checked={settings.aimAssist}
+                      label="Auto Aim"
+                      onToggle={() =>
+                        onUpdateSettings({ aimAssist: !settings.aimAssist })
+                      }
+                    />
+                  </SettingsRow>
 
-        {/* 3. GRAPHICS CATEGORY */}
-        {activeTab === 'graphics' && (
-          <div className="space-y-3">
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-4 space-y-4">
-              <div>
-                <div className="text-sm font-bold text-white">
-                  3D Render Quality
+                  <SettingsRow
+                    icon={<Sparkles className="h-4 w-4" />}
+                    label="Auto Fire"
+                  >
+                    <SettingsToggleSwitch
+                      checked={settings.autoFire}
+                      label="Auto Fire"
+                      onToggle={() =>
+                        onUpdateSettings({ autoFire: !settings.autoFire })
+                      }
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Eye className="h-4 w-4" />}
+                    label="Reduced Motion"
+                  >
+                    <SettingsToggleSwitch
+                      checked={settings.reducedMotion}
+                      label="Reduced Motion"
+                      onToggle={() =>
+                        onUpdateSettings({
+                          reducedMotion: !settings.reducedMotion,
+                        })
+                      }
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Vibrate className="h-4 w-4" />}
+                    label="Vibration"
+                  >
+                    <SettingsToggleSwitch
+                      checked={settings.hapticsEnabled}
+                      label="Vibration"
+                      onToggle={() =>
+                        onUpdateSettings({
+                          hapticsEnabled: !settings.hapticsEnabled,
+                        })
+                      }
+                    />
+                  </SettingsRow>
                 </div>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  Balances visual fidelity with mobile battery & thermal performance.
-                </p>
-                <div className="mt-3 grid grid-cols-3 gap-2">
+              </div>
+            )}
+
+            {/* 2. GRAPHICS TAB */}
+            {activeTab === 'graphics' && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {(
                     [
-                      {
-                        id: 'low',
-                        title: 'Low',
-                        desc: 'Battery Saver',
-                      },
-                      {
-                        id: 'medium',
-                        title: 'Medium',
-                        desc: 'Balanced',
-                      },
-                      {
-                        id: 'high',
-                        title: 'High',
-                        desc: 'Max Detail',
-                      },
+                      { id: 'low', title: 'Low', desc: 'Battery Saver' },
+                      { id: 'medium', title: 'Medium', desc: 'Balanced' },
+                      { id: 'high', title: 'High', desc: 'Max Detail' },
                     ] as const
-                  ).map((q) => (
-                    <button
-                      key={q.id}
-                      onClick={() =>
-                        onUpdateSettings({ graphicsQuality: q.id })
+                  ).map((q) => {
+                    const active = settings.graphicsQuality === q.id;
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateSettings({ graphicsQuality: q.id })
+                        }
+                        className={`rounded-xl border px-3.5 py-2.5 text-left transition cursor-pointer ${
+                          active
+                            ? 'border-cyan-300/80 bg-cyan-500/20 text-white shadow-[0_0_16px_rgba(34,211,238,0.25)]'
+                            : 'border-cyan-400/20 bg-slate-900/55 text-slate-300 hover:border-cyan-400/45'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-xs sm:text-sm font-bold">
+                          <span>{q.title}</span>
+                          {active && (
+                            <Check className="h-3.5 w-3.5 text-cyan-300" />
+                          )}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-400">
+                          {q.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-3 border-t border-cyan-400/15 pt-3">
+                  <SettingsRow
+                    icon={<Gauge className="h-4 w-4" />}
+                    label="FPS Cap"
+                    sublabel="30 FPS conserves battery · 60 FPS ultra-smooth"
+                  >
+                    <div className="flex gap-1.5">
+                      {([30, 60] as const).map((fps) => (
+                        <button
+                          key={fps}
+                          type="button"
+                          onClick={() => onUpdateSettings({ fpsCap: fps })}
+                          className={`h-8 rounded-lg border px-3 font-mono-tabular text-xs font-bold transition cursor-pointer ${
+                            settings.fpsCap === fps
+                              ? 'border-cyan-300 bg-cyan-400 text-slate-950 shadow-[0_0_12px_rgba(34,211,238,0.45)]'
+                              : 'border-cyan-400/25 bg-slate-900/70 text-slate-300 hover:border-cyan-400/50'
+                          }`}
+                        >
+                          {fps} FPS
+                        </button>
+                      ))}
+                    </div>
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Flame className="h-4 w-4" />}
+                    label="Camera Shake"
+                    sublabel="Impact tremor intensity during surges"
+                  >
+                    <SettingsCyanSlider
+                      ariaLabel="Camera Shake"
+                      min={0}
+                      max={100}
+                      step={10}
+                      value={settings.cameraShakeIntensity}
+                      onChange={(cameraShakeIntensity) =>
+                        onUpdateSettings({ cameraShakeIntensity })
                       }
-                      className={`min-h-[56px] rounded-xl border p-3 text-left transition cursor-pointer ${
-                        settings.graphicsQuality === q.id
-                          ? 'border-cyan-400 bg-cyan-500/20 text-white'
-                          : 'border-white/10 bg-slate-950/60 text-slate-400'
-                      }`}
-                    >
-                      <div className="text-xs font-bold">{q.title}</div>
-                      <div className="mt-0.5 text-[11px] opacity-80">
-                        {q.desc}
-                      </div>
-                    </button>
-                  ))}
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Eye className="h-4 w-4" />}
+                    label="Reduced Motion"
+                    sublabel="Minimizes camera shake & UI motion"
+                  >
+                    <SettingsToggleSwitch
+                      checked={settings.reducedMotion}
+                      label="Reduced Motion"
+                      onToggle={() =>
+                        onUpdateSettings({
+                          reducedMotion: !settings.reducedMotion,
+                        })
+                      }
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Crosshair className="h-4 w-4" />}
+                    label="Aim Debug Overlay"
+                    sublabel="3D reticle ray, muzzle convergence & hitboxes"
+                  >
+                    <SettingsToggleSwitch
+                      checked={Boolean(settings.aimDebugEnabled)}
+                      label="Aim Debug Overlay"
+                      onToggle={() =>
+                        onUpdateSettings({
+                          aimDebugEnabled: !settings.aimDebugEnabled,
+                        })
+                      }
+                    />
+                  </SettingsRow>
                 </div>
               </div>
+            )}
 
-              <div className="pt-3 border-t border-white/10 flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-sm font-bold text-white">
-                    Frame Rate Target
-                  </div>
-                  <p className="mt-0.5 text-xs text-slate-400">
-                    30 FPS saves battery; 60 FPS gives ultra-smooth combat.
-                  </p>
-                </div>
-                <div className="flex gap-1.5 shrink-0">
-                  {([30, 60] as const).map((fps) => (
-                    <button
-                      key={fps}
-                      onClick={() => onUpdateSettings({ fpsCap: fps })}
-                      className={`min-h-[44px] rounded-xl border px-3.5 font-mono-tabular text-xs font-bold cursor-pointer ${
-                        settings.fpsCap === fps
-                          ? 'border-cyan-400 bg-cyan-400 text-slate-950'
-                          : 'border-white/10 bg-slate-950/70 text-slate-300'
-                      }`}
-                    >
-                      {fps} FPS
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* 4. AUDIO CATEGORY */}
-        {activeTab === 'audio' && (
-          <div className="space-y-3">
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-4 flex items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 text-sm font-bold text-white">
-                  <Volume2 className="h-4 w-4 text-cyan-400" />
-                  <span>Master Audio</span>
-                </div>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  Hydrophone ambience, sonar pings, and weapon audio.
-                </p>
-              </div>
-              <button
-                onClick={() => onUpdateSettings({ muted: !settings.muted })}
-                className={`min-h-[44px] rounded-xl px-4 text-xs font-bold transition cursor-pointer shrink-0 ${
-                  settings.muted
-                    ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
-                    : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                }`}
-              >
-                {settings.muted ? 'Muted' : 'Active'}
-              </button>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-4 space-y-4">
-              <div>
-                <div className="flex justify-between text-xs font-medium text-slate-200 mb-1">
-                  <span>Master Gain</span>
-                  <span className="font-mono-tabular text-cyan-300 font-bold">
-                    {settings.masterVolume}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={settings.masterVolume}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      masterVolume: parseInt(e.target.value, 10),
-                    })
+            {/* 3. AUDIO TAB */}
+            {activeTab === 'audio' && (
+              <div className="space-y-3">
+                <SettingsRow
+                  icon={
+                    settings.muted ? (
+                      <VolumeX className="h-4 w-4 text-rose-400" />
+                    ) : (
+                      <Volume2 className="h-4 w-4" />
+                    )
                   }
-                  className="w-full accent-cyan-400 cursor-pointer"
-                />
-              </div>
-
-              <div>
-                <div className="flex justify-between text-xs font-medium text-slate-200 mb-1">
-                  <span>Ambience</span>
-                  <span className="font-mono-tabular text-cyan-300 font-bold">
-                    {settings.musicVolume}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={settings.musicVolume}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      musicVolume: parseInt(e.target.value, 10),
-                    })
-                  }
-                  className="w-full accent-cyan-400 cursor-pointer"
-                />
-              </div>
-
-              <div>
-                <div className="flex justify-between text-xs font-medium text-slate-200 mb-1">
-                  <span>Weapons & Sonar SFX</span>
-                  <span className="font-mono-tabular text-cyan-300 font-bold">
-                    {settings.sfxVolume}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={settings.sfxVolume}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      sfxVolume: parseInt(e.target.value, 10),
-                    })
-                  }
-                  className="w-full accent-cyan-400 cursor-pointer"
-                />
-              </div>
-
-              <div>
-                <div className="flex justify-between text-xs font-medium text-slate-200 mb-1">
-                  <span>UI Touch Feedback</span>
-                  <span className="font-mono-tabular text-cyan-300 font-bold">
-                    {settings.uiVolume}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={settings.uiVolume}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      uiVolume: parseInt(e.target.value, 10),
-                    })
-                  }
-                  className="w-full accent-cyan-400 cursor-pointer"
-                />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* 5. ACCESSIBILITY CATEGORY */}
-        {activeTab === 'accessibility' && (
-          <div className="space-y-3">
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-4 flex items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-bold text-white">
-                  Reduced Motion Mode
-                </div>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  Disables camera shake, haptics, and rapid UI transitions.
-                </p>
-              </div>
-              <button
-                onClick={() =>
-                  onUpdateSettings({
-                    reducedMotion: !settings.reducedMotion,
-                  })
-                }
-                className={`min-h-[44px] shrink-0 rounded-xl px-4 text-xs font-bold transition cursor-pointer ${
-                  settings.reducedMotion
-                    ? 'bg-amber-400 text-slate-950'
-                    : 'bg-slate-800 text-slate-300 border border-white/10'
-                }`}
-              >
-                {settings.reducedMotion ? 'ON' : 'OFF'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* 6. DATA & PRIVACY CATEGORY */}
-        {activeTab === 'data' && (
-          <div className="space-y-3">
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-4 space-y-1.5">
-              <div className="text-sm font-bold text-white">
-                Offline Device Storage
-              </div>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                All fleet progression, unlocked submarines, weapons, and medals are saved locally on your device for 100% offline mobile play.
-              </p>
-            </div>
-
-            <div className="rounded-2xl border border-rose-500/35 bg-rose-950/15 p-4 space-y-3">
-              <div>
-                <div className="flex items-center gap-2 text-sm font-bold text-rose-300">
-                  <AlertTriangle className="h-4 w-4" />
-                  <span>Reset Career Progress</span>
-                </div>
-                <p className="mt-0.5 text-xs text-slate-300">
-                  Clears unlocked ships, mission ranks, and credits back to starter state.
-                </p>
-              </div>
-
-              {!confirmReset ? (
-                <button
-                  onClick={() => setConfirmReset(true)}
-                  className="min-h-[44px] w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 text-xs font-bold text-rose-200 cursor-pointer"
+                  label="Mute Audio"
+                  sublabel="Silences hydrophone ambience, sonar & weapons"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Reset Save Data
-                </button>
-              ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    onClick={() => {
-                      onResetSave();
-                      setConfirmReset(false);
-                      onClose();
-                    }}
-                    className="min-h-[44px] rounded-xl bg-rose-500 px-4 text-xs font-bold text-white cursor-pointer"
+                  <SettingsToggleSwitch
+                    checked={settings.muted}
+                    label="Mute Audio"
+                    onToggle={() =>
+                      onUpdateSettings({ muted: !settings.muted })
+                    }
+                  />
+                </SettingsRow>
+
+                <div className="space-y-3 border-t border-cyan-400/15 pt-3">
+                  <SettingsRow
+                    icon={<Volume2 className="h-4 w-4" />}
+                    label="Master Volume"
                   >
-                    Confirm Wipe
-                  </button>
-                  <button
-                    onClick={() => setConfirmReset(false)}
-                    className="min-h-[44px] rounded-xl bg-slate-800 px-4 text-xs font-semibold text-slate-300 cursor-pointer"
+                    <SettingsCyanSlider
+                      ariaLabel="Master Volume"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={settings.masterVolume}
+                      onChange={(masterVolume) =>
+                        onUpdateSettings({ masterVolume })
+                      }
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Music className="h-4 w-4" />}
+                    label="Music Volume"
                   >
-                    Cancel
-                  </button>
+                    <SettingsCyanSlider
+                      ariaLabel="Music Volume"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={settings.musicVolume}
+                      onChange={(musicVolume) =>
+                        onUpdateSettings({ musicVolume })
+                      }
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Volume2 className="h-4 w-4" />}
+                    label="SFX Volume"
+                  >
+                    <SettingsCyanSlider
+                      ariaLabel="SFX Volume"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={settings.sfxVolume}
+                      onChange={(sfxVolume) => onUpdateSettings({ sfxVolume })}
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Sparkles className="h-4 w-4" />}
+                    label="UI Volume"
+                  >
+                    <SettingsCyanSlider
+                      ariaLabel="UI Volume"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={settings.uiVolume}
+                      onChange={(uiVolume) => onUpdateSettings({ uiVolume })}
+                    />
+                  </SettingsRow>
                 </div>
-              )}
-            </div>
+              </div>
+            )}
+
+            {/* 4. CONTROLS TAB */}
+            {activeTab === 'controls' && (
+              <div className="space-y-3.5">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-y-3 md:gap-x-8">
+                  <SettingsRow
+                    icon={<Gamepad2 className="h-4 w-4" />}
+                    label="Touch Controls"
+                  >
+                    <SettingsToggleSwitch
+                      checked={settings.touchControlsEnabled}
+                      label="Touch Controls"
+                      onToggle={() =>
+                        onUpdateSettings({
+                          touchControlsEnabled: !settings.touchControlsEnabled,
+                        })
+                      }
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Crosshair className="h-4 w-4" />}
+                    label="Auto Aim"
+                  >
+                    <SettingsToggleSwitch
+                      checked={settings.aimAssist}
+                      label="Auto Aim"
+                      onToggle={() =>
+                        onUpdateSettings({ aimAssist: !settings.aimAssist })
+                      }
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Sparkles className="h-4 w-4" />}
+                    label="Auto Fire"
+                  >
+                    <SettingsToggleSwitch
+                      checked={settings.autoFire}
+                      label="Auto Fire"
+                      onToggle={() =>
+                        onUpdateSettings({ autoFire: !settings.autoFire })
+                      }
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Gauge className="h-4 w-4" />}
+                    label="Joystick Sensitivity"
+                  >
+                    <SettingsCyanSlider
+                      ariaLabel="Joystick Sensitivity"
+                      min={50}
+                      max={150}
+                      step={10}
+                      value={settings.joystickSensitivity}
+                      onChange={(joystickSensitivity) =>
+                        onUpdateSettings({ joystickSensitivity })
+                      }
+                    />
+                  </SettingsRow>
+
+                  <SettingsRow
+                    icon={<Gauge className="h-4 w-4" />}
+                    label="Joystick Deadzone"
+                  >
+                    <SettingsCyanSlider
+                      ariaLabel="Joystick Deadzone"
+                      min={5}
+                      max={25}
+                      step={5}
+                      value={settings.joystickDeadzone}
+                      onChange={(joystickDeadzone) =>
+                        onUpdateSettings({ joystickDeadzone })
+                      }
+                    />
+                  </SettingsRow>
+                </div>
+
+                <div className="border-t border-cyan-400/15 pt-3">
+                  <div className="mb-2 text-xs font-semibold text-slate-200">
+                    Touch Layout
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        {
+                          id: 'standard',
+                          label: 'Standard',
+                          sub: 'Left Stick',
+                        },
+                        {
+                          id: 'minimal',
+                          label: 'Compact',
+                          sub: 'Minimal Rings',
+                        },
+                        {
+                          id: 'left_handed',
+                          label: 'Left-Handed',
+                          sub: 'Right Stick',
+                        },
+                      ] as {
+                        id: TouchLayoutPreset;
+                        label: string;
+                        sub: string;
+                      }[]
+                    ).map((preset) => {
+                      const active = settings.touchLayout === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({ touchLayout: preset.id })
+                          }
+                          className={`rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                            active
+                              ? 'border-cyan-300/80 bg-cyan-500/20 text-white shadow-[0_0_14px_rgba(34,211,238,0.22)]'
+                              : 'border-cyan-400/20 bg-slate-900/60 text-slate-300 hover:border-cyan-400/45'
+                          }`}
+                        >
+                          <div className="text-xs font-bold">{preset.label}</div>
+                          <div className="mt-0.5 text-[10px] text-slate-400">
+                            {preset.sub}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 5. ACCOUNT TAB */}
+            {activeTab === 'account' && (
+              <div className="space-y-3.5">
+                <div className="rounded-xl border border-cyan-400/25 bg-slate-900/55 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-white">
+                      <Database className="h-4 w-4 text-cyan-300" />
+                      <span>Local Save Status</span>
+                    </div>
+                    <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      Offline Ready
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Fleet progression, unlocked submarines, weapons, medals, and
+                    console preferences are stored locally on this device.
+                  </p>
+                  <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
+                    <div className="rounded-lg border border-white/10 bg-slate-950/60 px-2.5 py-1.5">
+                      <div className="text-slate-400">Render</div>
+                      <div className="font-mono font-bold uppercase text-cyan-200">
+                        {settings.graphicsQuality} · {settings.fpsCap} FPS
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-slate-950/60 px-2.5 py-1.5">
+                      <div className="text-slate-400">Audio</div>
+                      <div className="font-mono font-bold text-cyan-200">
+                        {settings.muted ? 'Muted' : `${settings.masterVolume}%`}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-slate-950/60 px-2.5 py-1.5">
+                      <div className="text-slate-400">Touch HUD</div>
+                      <div className="font-mono font-bold text-cyan-200">
+                        {settings.touchControlsEnabled ? 'Enabled' : 'Hidden'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-rose-500/35 bg-rose-950/20 p-4 space-y-3">
+                  <div>
+                    <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-rose-300">
+                      <AlertTriangle className="h-4 w-4 shrink-0" />
+                      <span>Reset Save Data</span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-300">
+                      Clears unlocked ships, mission ranks, upgrades, and credits
+                      back to the starter state.
+                    </p>
+                  </div>
+
+                  {!confirmReset ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(true)}
+                      className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/45 bg-rose-500/15 px-4 text-xs font-bold text-rose-200 transition hover:bg-rose-500/25 active:scale-[0.99] cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Reset Save Data</span>
+                    </button>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onResetSave();
+                          setConfirmReset(false);
+                          onClose();
+                        }}
+                        className="min-h-[40px] rounded-xl bg-rose-500 px-4 text-xs font-bold text-white transition hover:bg-rose-400 active:scale-[0.98] cursor-pointer"
+                      >
+                        Confirm Wipe
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReset(false)}
+                        className="min-h-[40px] rounded-xl border border-white/15 bg-slate-900/80 px-4 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
-        )}
+        </div>
+      </div>
+
+      {/* Bottom-Right Glowing Cyan-Bordered "Save Settings ✓" Pill Button */}
+      <div className="flex w-full shrink-0 items-center justify-end pb-1">
+        <div
+          style={{ clipPath: SAVE_CTA_CHAMFER_CLIP }}
+          className="bg-gradient-to-r from-cyan-300 via-sky-300 to-cyan-200 p-[1.5px] shadow-[0_0_24px_rgba(34,211,238,0.55)]"
+        >
+          <button
+            type="button"
+            onClick={handleSaveAndClose}
+            style={{ clipPath: SAVE_CTA_CHAMFER_CLIP }}
+            className="flex min-h-[40px] sm:min-h-[44px] items-center gap-2 bg-gradient-to-r from-[#072654] via-[#0c4a8a] to-[#0a3668] px-6 sm:px-7 font-display text-xs sm:text-sm font-bold tracking-wide text-white transition hover:brightness-125 active:scale-[0.98] cursor-pointer whitespace-nowrap"
+          >
+            <span>Save Settings</span>
+            <Check className="h-4 w-4 text-cyan-200 stroke-[2.75]" />
+          </button>
+        </div>
       </div>
     </div>
   );
